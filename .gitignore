@@ -1,0 +1,12 @@
+data/
+.env
+__pycache__/
+*.parquet
+*.tif
+*.cpg
+*.dbf
+*.prj
+*.shp
+*.shx
+logs/
+
