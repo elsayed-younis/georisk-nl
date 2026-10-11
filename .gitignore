@@ -1,12 +1,61 @@
-data/
+# ==========================================
+# 1. Environment & Secrets (CRITICAL)
+# ==========================================
 .env
-__pycache__/
+.env.*
+!.env.example
+*credentials*.json
+*service-account*.json
+*gee-key*.json
+
+# ==========================================
+# 2. Spatial Data & Raw Files (No Data in Git)
+# ==========================================
+data/
 *.parquet
+*.geoparquet
 *.tif
-*.cpg
-*.dbf
-*.prj
+*.tiff
+*.cog
+*.geojson
+*.gpkg
 *.shp
 *.shx
-logs/
+*.dbf
+*.prj
+*.cpg
+*.laz
+*.las
+*.nc
+*.zip
+*.tar.gz
 
+# ==========================================
+# 3. Python, Jupyter & Virtual Envs
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# ==========================================
+# 4. dbt & Airflow Artifacts
+# ==========================================
+logs/
+target/
+dbt_packages/
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+
+# ==========================================
+# 5. OS & IDE Files
+# ==========================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
