@@ -1,0 +1,13 @@
+# M2 (Raster & Environment) additions - install on top of the shared requirements.txt
+numpy<2            # richdem is often built against numpy 1.x
+earthengine-api
+geemap
+rasterio
+rioxarray
+rio-cogeo
+pysheds           # replaces richdem (no Windows wheel, needs MSVC build tools)
+jupyterlab
+matplotlib
+python-dotenv
+azure-storage-blob
+pytest
