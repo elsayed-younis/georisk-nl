@@ -1,0 +1,12 @@
+# ═══════════════════════════════════════════════════════════
+# Randstad Processing Tiles (H3 res 5)
+# ═══════════════════════════════════════════════════════════
+# Placeholder. M3 generates actual list after AOI is ready.
+# Expected count: 33-55 tiles.
+
+tiles_res5: []   # ⚠️ empty until M3 generates
+
+# ─── M3 responsibility ───
+# After M1 produces silver/aoi/randstad_land:
+#   python src/m3_fusion/generate_tiles.py
+# This populates tiles_res5 with actual H3 res 5 cells.

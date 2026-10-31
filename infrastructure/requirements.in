@@ -1,0 +1,56 @@
+# ═══════════════════════════════════════════════════════════
+# GeoRisk-NL — Python dependencies
+# ═══════════════════════════════════════════════════════════
+# ⚠️ Lock with: uv pip compile infrastructure/requirements.in -o infrastructure/requirements.lock
+
+# Geospatial core
+geopandas>=1.0
+shapely>=2.0
+pyogrio
+pyproj
+pyarrow
+fiona
+
+# Analytics
+duckdb
+pandas
+numpy<2.4
+scipy
+networkx
+h3>=4
+rasterstats
+
+# Raster
+rasterio
+rioxarray
+rio-cogeo
+pysheds
+
+# Remote sensing
+earthengine-api
+
+# Network
+osmnx>=2.0
+
+# API
+fastapi
+uvicorn[standard]
+pydantic>=2
+
+# Database
+SQLAlchemy>=2
+geoalchemy2
+psycopg2-binary
+
+# Cloud
+azure-storage-blob
+azure-identity
+python-dotenv
+httpx
+
+# Dev / QA
+pytest
+pytest-cov
+ruff
+
+# ⚠️ DO NOT ADD: richdem, spark, dbt, airflow

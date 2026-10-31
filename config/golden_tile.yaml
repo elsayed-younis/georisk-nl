@@ -1,0 +1,20 @@
+# ═══════════════════════════════════════════════════════════
+# Golden Tile — Local development test area
+# ═══════════════════════════════════════════════════════════
+# Small area around Utrecht. Every script must complete
+# on Golden Tile before any cloud run.
+
+golden_tile:
+  center_lat: 52.0907
+  center_lng: 5.1214
+  resolution: 6
+  ring: 1
+  expected_area_km2_range: [200, 500]
+
+# ─── M3 responsibility ───
+# Generate actual cell IDs and save to config/golden_tile_cells.json:
+#   import h3, json
+#   center = h3.latlng_to_cell(52.0907, 5.1214, 6)
+#   cells = list(h3.grid_disk(center, 1))
+#   with open("config/golden_tile_cells.json", "w") as f:
+#       json.dump({"cells": cells}, f, indent=2)
