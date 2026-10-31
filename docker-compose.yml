@@ -1,5 +1,4 @@
 services:
-  # 1. PostGIS Database for GeoRisk-NL
   postgis:
     image: postgis/postgis:16-3.4
     container_name: georisk_postgis
@@ -8,29 +7,32 @@ services:
       POSTGRES_PASSWORD: dev_password
       POSTGRES_DB: georisk_dev
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgis_data:/var/lib/postgresql/data
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U geo_dev" ]
+      test: [ "CMD-SHELL", "pg_isready -U geo_dev -d georisk_dev" ]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
-  # 2. Spatial Environment for the Team (Builds from our Dockerfile)
   spatial:
     build:
       context: .
       dockerfile: infrastructure/Dockerfile
     container_name: georisk_spatial_env
     working_dir: /workspace
+    env_file:
+      - .env
     ports:
-      - "8888:8888" # Jupyter
+      - "8888:8888" # JupyterLab
+      - "8000:8000" # FastAPI (M5)
     volumes:
       - ./:/workspace
     environment:
-      DATABASE_URL: postgresql://geo_dev:dev_password@postgis:5432/georisk_dev
+      PYTHONPATH: /workspace/src
+      DATABASE_URL: postgresql+psycopg2://geo_dev:dev_password@postgis:5432/georisk_dev
     depends_on:
       postgis:
         condition: service_healthy
