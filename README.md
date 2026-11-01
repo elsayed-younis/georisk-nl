@@ -274,3 +274,8 @@ Full attribution: [ATTRIBUTIONS.md](docs/ATTRIBUTIONS.md)
 
 </div>
 
+---
+
+## 🚀 M5 Delivery Architecture
+M5 converts Gold into live products (PostGIS + FastAPI + MapLibre + Power BI + HTML Demo).
+**No fake data:** every value traces to a real Gold product.

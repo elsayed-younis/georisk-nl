@@ -242,12 +242,11 @@ Stored in `config/scoring.yaml`. Fields required per indicator:
 ---
 
 ## 5. M5 — Delivery Contract
-- Reads **only** from `gold/` via `release.json` — never "the latest file".
-- PostGIS tables mirror gold schemas 1:1 + `release_id` column.
-- API must expose: `value`, `unit`, `reference_period`, `completeness`, missing flags.
-- Map colors come **only** from M4 `visualization_rule` — no invented semantics.
-- Buildings served via **PMTiles**, not MVT (3.5M features).
-- H3 cells served via **PostGIS + ST_AsMVT** (~95K features).
+- Reads **only** from `gold/` via `release.json`.
+- PostGIS (GiST index, `geom_3857` precomputed).
+- FastAPI (5 endpoints, bounded queries).
+- Multi-page dashboards (Power BI / Streamlit).
+- **No fake data**: Demo uses real 10-cell sample.
 
 ---
 

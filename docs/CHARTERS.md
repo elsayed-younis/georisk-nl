@@ -1,5 +1,7 @@
 # GeoRisk-NL — Engineer Charters
 
+> **Rule: No fake / synthetic / placeholder data in any deliverable.**
+
 ## 👑 M0 — Tech Lead
 You own: architecture, contracts, releases, Azure, GitHub, QA gates.
 You do NOT write: any code for M1-M5, services.yaml, weights.yaml.
@@ -30,6 +32,6 @@ Deliver: config/scoring.yaml, config/weights.yaml, config/thresholds.yaml, gold/
 Critical: YOU decide polarity. No fillna(0). No composite without approved methodology.
 
 ## 🟥 M5 — Delivery Engineer
-You own: PostGIS, FastAPI, MapLibre, dashboards, alerts.
-Deliver: PostGIS schema, FastAPI, buildings_<release_id>.pmtiles, MapLibre 3D, 3 dashboards, Telegram bot.
-Critical: Pin to release.json. Height=height_m, Color=livability_score. Show missing/suppressed visibly.
+**You own:** PostGIS, FastAPI, MapLibre, Power BI, HTML demo, live deployment.
+**Deliver:** PostGIS schema, FastAPI (5 endpoints), PMTiles, MapLibre 3D, Multi-page dashboard, HTML demo.
+**Critical rules:** Pin to `release.json`, `height_m` = real height, Colors from M4, **No fake data**.
