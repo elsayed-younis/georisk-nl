@@ -61,3 +61,7 @@ outputs/reports/*
 outputs/releases/*
 !outputs/reports/.gitkeep
 !outputs/releases/.gitkeep
+
+# Demo folder is ALLOWED (small real sample data)
+!demo/
+!demo/**
