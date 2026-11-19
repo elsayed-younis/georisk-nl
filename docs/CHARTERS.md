@@ -17,14 +17,14 @@ Acceptance: EPSG:28992, no Z, -99997 preserved, qa_report.json, works on Golden 
 ## 🟩 M2 — Raster Engineer
 You own: every .tif, .cog, .nc, .hdf. Do NOT touch vector.
 You create: src/m2_raster/*.py, docs/m2_layers.md, sidecar JSONs.
-Deliver: silver/rasters/{ndvi,lst_c,ndsm,flow_acc,bluespot_depth,water_mask,air_no2,air_pm25,rain_annual_mm,canopy_fraction}
-Acceptance: COG valid, EPSG:28992, float32, nodata=-9999, LST in °C.
+Deliver: silver/rasters/{ndvi,lst_c,ndsm,flow_acc,bluespot_depth,water_mask,air_no2,air_pm25,rain_annual_mm,rain_max_daily_mm,canopy_fraction,imperviousness}
+Acceptance: COG valid, EPSG:28992, float32/nodata=-9999 (exception: water_mask uint8/255), LST in °C, latest HRL IMD (2018 rejected).
 
 ## 🟨 M3 — H3 Fusion Engineer
 You own: H3 grid, zonal stats, master table, building mask.
 Receive: M1 vectors + M2 rasters.
 Deliver: config/golden_tile_cells.json, config/randstad_tiles.yaml (filled), gold/master/{master_table,h3_cells,building_cell_map}
-Critical: all_touched=True for coarse rasters (1000m, 5500m).
+Critical: all_touched=True for coarse rasters (1000m, 9000m).
 
 ## 🟪 M4 — Analytical Engineer
 You own: indicator definitions, calculations, scoring, interpretation.
