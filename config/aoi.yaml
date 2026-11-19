@@ -1,14 +1,14 @@
 # ═══════════════════════════════════════════════════════════
-# AOI — Randstad Study Area
+# AOI — Randstad Study Area (v1.1)
 # ═══════════════════════════════════════════════════════════
 # Source: PDOK bestuurlijkegebieden (admin boundaries)
-#         + landgebied (land only, exclude large water)
+#         minus CBS large water bodies (land only)
 
 aoi:
   name: randstad_land
   source: PDOK
   dataset: bestuurlijkegebieden
-  filter: landgebied
+  filter: landgebied_minus_cbs_water
   provinces:
     - code: "NH"
       name: Noord-Holland
@@ -18,7 +18,7 @@ aoi:
       name: Utrecht
     - code: "FL"
       name: Flevoland
-  expected_area_km2: 8255   # ⚠️ verify against actual data
+  expected_area_km2: 8850
   buffer_km_for_networks: 5
 
 crs:
@@ -26,7 +26,3 @@ crs:
   h3: "EPSG:4326"
   web: "EPSG:3857"
   raw_3dbag: "EPSG:7415"
-
-# ─── M1 responsibility ───
-# Download boundaries from PDOK, verify area ≈ 8,255 km²,
-# save as data/silver/aoi/randstad_land.parquet
