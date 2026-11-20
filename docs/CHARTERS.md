@@ -11,8 +11,8 @@ Deliver: configs/aoi+golden_tile+tiles, docs/SCHEMA, ADRs, branch protection.
 You own: every .parquet, .gpkg, .geojson file. Do NOT touch .tif.
 Receive from M0: aoi.yaml, golden_tile.yaml, randstad_tiles.yaml, SCHEMA.md
 You create: src/m1_vector/*.py, config/services.yaml, docs/m1_layers.md
-Deliver: silver/vector/{buildings,population_100m,services,landuse}, silver/network/road_graph, silver/access/hospital_drive, silver/water/* (9 products)
-Acceptance: EPSG:28992, no Z, -99997 preserved, qa_report.json, works on Golden Tile.
+Deliver: silver/aoi/randstad_land (prod), bronze/bag3d_lod13, silver/vector/{buildings,population_100m,services,landuse,green_public}, silver/network/road_graph, silver/access/hospital_drive, silver/water/* (9 products)
+Acceptance: EPSG:28992, no Z, MultiPolygon preserved for PK uniqueness, -99997 preserved, qa_report.json, works on 12-cell Golden Tile.
 
 ## 🟩 M2 — Raster Engineer
 You own: every .tif, .cog, .nc, .hdf. Do NOT touch vector.

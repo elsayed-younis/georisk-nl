@@ -1,4 +1,20 @@
 # 🌍 GeoRisk-NL
+
+## Start Here — Team Navigation (Active Branch: `dev`)
+
+Every engineer works on a personal `feature/mX-...` branch and opens Pull Requests to **`dev`** (`main` is reserved for verified releases by M0).
+
+| Role | Read First (In Order) | Code Folder |
+| --- | --- | --- |
+| **All Engineers** | `docs/WORKFLOW.md` · `docs/CHARTERS.md` · `docs/SCHEMA.md` (v1.1) · `docs/ATTRIBUTIONS.md` | `src/common/` (read-only) |
+| **M1 (Vector & Networks)** | `docs/WORKFLOW.md` (§4 M1) · `docs/SCHEMA.md` (§1) · `config/aoi.yaml` · `config/golden_tile.yaml` | `src/m1_vector/` |
+| **M2 (Rasters & RS)** | `docs/WORKFLOW.md` (§4 M2) · `docs/SCHEMA.md` (§2) · `docs/ADRs/ADR-018.md` & `ADR-019.md` | `src/m2_raster/` |
+| **M3 (H3 Fusion)** | `docs/WORKFLOW.md` (§4 M3) · `docs/SCHEMA.md` (§3) · `config/randstad_tiles.yaml` | `src/m3_fusion/` |
+| **M4 (Risk & Scoring)** | `docs/WORKFLOW.md` (§4 M4) · `docs/SCHEMA.md` (§4) · `docs/ADRs/ADR-013.md` & `ADR-014.md` | `src/m4_risk/` |
+| **M5 (Delivery & UI)** | `docs/M5_DELIVERY.md` · `docs/WORKFLOW.md` (§4 M5) · `docs/SCHEMA.md` (§5) | `src/m5_serving/` |
+
+---
+
 ### *Which neighborhoods in the Netherlands face the most environmental risks?*
 
 > An open-source platform that maps **environmental hazards**, **population exposure**, and **service access** across the Randstad region — built with transparency and reproducibility as core principles.
@@ -87,7 +103,7 @@ We built a **transparent pipeline** that:
 
 | Statistic | Value |
 |---|---|
-| 📏 **Area** | ~8,255 km² (land only) |
+| 📏 **Area** | 8,850 km² (land only) |
 | 👥 **Population** | ~8.6 million |
 | 🏠 **Buildings** | ~3.5 million |
 | 🎯 **Analysis grid** | ~95,000 hexagonal cells (H3 Res 9) |
