@@ -42,8 +42,8 @@ def publish(
     product: str,
     files,
     owner: str,
-    run_mode: str = None,
     extra: dict = None,
+    run_mode: str = None,
 ) -> dict:
     files = [Path(f) for f in ([files] if isinstance(files, (str, Path)) else files)]
     mode = (run_mode or os.getenv("RUN_MODE", "prod")).strip().lower()

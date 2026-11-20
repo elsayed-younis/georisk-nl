@@ -14,6 +14,7 @@ Version: 1.1 | Owner: M0 | Status: APPROVED
 - Folders, files, fields: `snake_case` only.
 - Source identifiers (PDOK/CBS) kept **verbatim** — never rename in bronze; may be renamed in silver with a `source_<field>` alias column.
 - Versions live in the path (`.../v1/`, `.../v2/`). **Never overwrite a published product.**
+- Bronze product paths use flat raw-source `snake_case` slugs (`bronze/<source_dataset>/run_id=.../`, e.g., `bag3d_lod13`).
 
 ### 0.2 CRS Policy
 | Purpose | CRS |
@@ -34,6 +35,7 @@ Version: 1.1 | Owner: M0 | Status: APPROVED
 
 ### 0.4 Common Metadata (every `product.json`)
 `dataset_id`, `owner_module`, `source_id`, `crs`, `temporal_reference`, `retrieval_date`, `version`, `processing_version`, `license`, `checksum_sha256`, `qa_report_ref`.
+- **Optional field:** `notes` — official place for caveats (e.g., `Screening only`), methodology clarifications (e.g., representative LOD1.3 height), sample-extract flags, and raw download URLs.
 
 ### 0.5 Release Envelope (every published product)
 `product.json` + `qa_report.json` + `_manifest.json` + `_SUCCESS` (written **last**).
@@ -59,7 +61,7 @@ Version: 1.1 | Owner: M0 | Status: APPROVED
 | bouwjaar | int16 | year | nullable |
 | pand_status | string | — | source status kept verbatim |
 | source_version | string | — | BAG release tag |
-| geometry | polygon | m | EPSG:28992, valid, **no Z**, no empty |
+| geometry | polygon / multipolygon | m | EPSG:28992, valid, **no Z**, no empty (keep MultiPolygon to preserve PK uniqueness) |
 
 **Rules:**
 - `identificatie` unique → `qa_report.json: unique_id = PASS`
