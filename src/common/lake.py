@@ -21,7 +21,17 @@ def get_container(container: str) -> ContainerClient:
     if not raw or "PASTE_" in raw:
         raise RuntimeError(f"SAS missing: set AZURE_SAS_{container.upper()} in .env")
     account_url, token = split_sas_url(raw)
-    return ContainerClient(account_url=account_url, container_name=container, credential=token)
+    chunk_bytes = 4 * 1024 * 1024  # 4 MB chunks for large raster/vector uploads (Issue #10)
+    return ContainerClient(
+        account_url=account_url,
+        container_name=container,
+        credential=token,
+        connection_timeout=60,
+        read_timeout=600,
+        max_single_put_size=chunk_bytes,
+        max_block_size=chunk_bytes,
+        retry_total=6,
+    )
 
 
 def make_run_id() -> str:
