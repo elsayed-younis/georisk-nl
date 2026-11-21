@@ -4,7 +4,7 @@
 > If a field is not defined here, it does not exist.
 > Need a new field? Open an issue to M0 — **do not invent it**.
 
-Version: 1.0 | Owner: M0 | Status: APPROVED
+Version: 1.1 | Owner: M0 | Status: APPROVED
 
 ---
 
@@ -14,6 +14,7 @@ Version: 1.0 | Owner: M0 | Status: APPROVED
 - Folders, files, fields: `snake_case` only.
 - Source identifiers (PDOK/CBS) kept **verbatim** — never rename in bronze; may be renamed in silver with a `source_<field>` alias column.
 - Versions live in the path (`.../v1/`, `.../v2/`). **Never overwrite a published product.**
+- Bronze product paths use flat raw-source `snake_case` slugs (`bronze/<source_dataset>/run_id=.../`, e.g., `bag3d_lod13`).
 
 ### 0.2 CRS Policy
 | Purpose | CRS |
@@ -27,13 +28,14 @@ Version: 1.0 | Owner: M0 | Status: APPROVED
 |---|---|
 | Genuine zero | `0` |
 | Missing / no observation | `NULL` (NaN in Parquet) |
-| CBS suppressed | `-99997` kept verbatim in bronze; → `NULL` + `pop_status='suppressed'` in silver |
-| Raster NoData | `-9999` (float32 rasters only) |
+| CBS suppressed | `-99997` kept verbatim in bronze and silver (`pop_status='suppressed'`); → `NULL` in gold (M3) |
+| Raster NoData | `-9999` (`float32` rasters) · `255` (`uint8` masks such as `water_mask`) |
 
 - **Never convert missing → zero.** Never impute without a documented flag column.
 
 ### 0.4 Common Metadata (every `product.json`)
 `dataset_id`, `owner_module`, `source_id`, `crs`, `temporal_reference`, `retrieval_date`, `version`, `processing_version`, `license`, `checksum_sha256`, `qa_report_ref`.
+- **Optional field:** `notes` — official place for caveats (e.g., `Screening only`), methodology clarifications (e.g., representative LOD1.3 height), sample-extract flags, and raw download URLs.
 
 ### 0.5 Release Envelope (every published product)
 `product.json` + `qa_report.json` + `_manifest.json` + `_SUCCESS` (written **last**).
@@ -59,7 +61,7 @@ Version: 1.0 | Owner: M0 | Status: APPROVED
 | bouwjaar | int16 | year | nullable |
 | pand_status | string | — | source status kept verbatim |
 | source_version | string | — | BAG release tag |
-| geometry | polygon | m | EPSG:28992, valid, **no Z**, no empty |
+| geometry | polygon / multipolygon | m | EPSG:28992, valid, **no Z**, no empty (keep MultiPolygon to preserve PK uniqueness) |
 
 **Rules:**
 - `identificatie` unique → `qa_report.json: unique_id = PASS`
@@ -146,16 +148,16 @@ Serialized `networkx` graph (pickle or GraphML).
 |---|---|---|---|---|---|
 | `silver/rasters/ndvi` | Sentinel-2 SR | 10 m | 10 m | index | [-1, 1] |
 | `silver/rasters/lst_c` | Landsat 8/9 | 100 m (TIRS) | 30 m | °C | [-10, 60] |
-| `silver/rasters/ndsm` | AHN DSM − DTM | 0.5 m | 0.5 m | m | ≥0 (raw; negatives flagged) |
+| `silver/rasters/ndsm` | AHN DSM − DTM | 0.5 m | 5 m | m | ≥0 (ADR-019) |
 | `silver/rasters/flow_acc` | pysheds D8 | 5 m | 5 m | m² | ≥0 |
-| `silver/rasters/bluespot_depth` | DTM filled − original | 5 m | 5 m | m | ≥0 (min 2cm threshold) |
-| `silver/rasters/water_mask` | Sentinel-2 SCL=6 | 10 m | 10 m | 0/1/255 | {0=land, 1=water, 255=nodata} |
+| `silver/rasters/bluespot_depth` | DTM filled − original | 5 m | 5 m | m | ≥0 (min 2cm, ≤1 ha filter, no depth cap; ADR-019) |
+| `silver/rasters/water_mask` | Sentinel-2 SCL=6 | 10 m | 10 m | uint8 (0/1/255) | {0=land, 1=water, 255=nodata} |
 | `silver/rasters/air_no2` | RIVM GCN | 1000 m | 1000 m | µg/m³ | ≥0 |
 | `silver/rasters/air_pm25` | RIVM GCN | 1000 m | 1000 m | µg/m³ | ≥0 |
-| `silver/rasters/rain_annual_mm` | CHIRPS | 5500 m | 5500 m | mm/year | ≥0 |
-| `silver/rasters/rain_max_daily_mm` | CHIRPS | 5500 m | 5500 m | mm | ≥0 |
+| `silver/rasters/rain_annual_mm` | ERA5-Land Daily (2022-2025) | 9000 m | 9000 m | mm/year | ≥0 (ADR-018) |
+| `silver/rasters/rain_max_daily_mm` | ERA5-Land Daily (p95 >=1mm, 2022-2025) | 9000 m | 9000 m | mm | ≥0 (ADR-018) |
 | `silver/rasters/canopy_fraction` | nDSM (buildings NOT removed) | 10 m | 10 m | 0..1 | [0, 1] |
-| `silver/rasters/imperviousness` | Copernicus HRL (P1) | 10 m | 10 m | % | [0, 100] |
+| `silver/rasters/imperviousness` | Copernicus HRL IMD (latest/2024; 2018 rejected) | 10 m | 10 m | % | [0, 100] |
 
 ### 2.2 Mandatory sidecar JSON fields
 `source_resolution_m`, `output_resolution_m`, `resampling_method`, `pixel_grid_origin`, `nodata`, `crs`, `acquisition_period`, `processing_steps[]`, `effective_resolution_note`, `checksum_sha256`.
@@ -189,7 +191,7 @@ Serialized `networkx` graph (pickle or GraphML).
 | imperv_frac | float32 | 0..1 | P1 |
 | no2_ugm3 | float32 | µg/m³ | `all_touched=True` for 1km raster |
 | pm25_ugm3 | float32 | µg/m³ | `all_touched=True` |
-| rain_annual_mm | float32 | mm/year | `all_touched=True` for 5.5km raster |
+| rain_annual_mm | float32 | mm/year | `all_touched=True` for 9km raster |
 | svc_hospital_m | float32 | m | network distance; NaN if unreachable |
 | pop_share_within_15min | float32 | 0..1 | population-weighted |
 | green_m2_per_capita | float32 | m²/person | ring k=1 |
