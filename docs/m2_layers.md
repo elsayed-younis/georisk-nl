@@ -116,7 +116,7 @@ In `RUN_MODE=sample`, `lake.publish` writes to `silver/samples/rasters/<name>/ru
 ```
 
 - `lake.publish` refuses to overwrite and creates a new `run_id` on every call; there is no Delete permission. Never re-run `--upload` for a product that is already published.
-- `publish_m2.py` replaces `get_container` at runtime with a client that has longer timeouts, 4 MB chunks and retries (large uploads failed with an SSL write error otherwise). `lake.py` is not modified.
+- Uploads use `lake.publish` only (ADR-016); `publish_m2.py` does not patch or bypass `lake.py`. Large uploads (e.g. `ndsm`, `flow_acc`) failed with an SSL write error with the default client timeouts, so an issue was opened for M0 to extend the timeout centrally in `lake.py`.
 
 ### Published runs (21 Nov 2026, `silver/samples/rasters/<name>/`)
 

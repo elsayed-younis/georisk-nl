@@ -194,29 +194,6 @@ def build(name):
     return [tif, side, pj, qj], product, stats, raster_qa
 
 
-def _patch_lake():
-    """Use a ContainerClient with longer timeouts, 4 MB chunks and retries.
-    lake.py itself is NOT modified: we only replace get_container at runtime."""
-    import os
-
-    from azure.storage.blob import ContainerClient
-    import common.lake as lake
-
-    def get_container(container):
-        raw = os.getenv(f"AZURE_SAS_{container.upper()}")
-        if not raw or "PASTE_" in raw:
-            raise RuntimeError(f"SAS missing: set AZURE_SAS_{container.upper()} in .env")
-        account_url, token = lake.split_sas_url(raw)
-        return ContainerClient(
-            account_url=account_url, container_name=container, credential=token,
-            connection_timeout=60, read_timeout=600,
-            max_single_put_size=4 * 1024 * 1024, max_block_size=4 * 1024 * 1024,
-            retry_total=6,
-        )
-
-    lake.get_container = get_container
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--upload", action="store_true")
@@ -231,8 +208,6 @@ def main():
         raise SystemExit("upload refused: RUN_MODE is not 'sample' (prod needs M0 approval)")
 
     sys.path.insert(0, str(ROOT / "src"))
-    if args.upload:
-        _patch_lake()
     print(f"RUN_MODE={RUN_MODE}  mode={'UPLOAD' if args.upload else 'DRY RUN'}\n")
 
     for n in names:
