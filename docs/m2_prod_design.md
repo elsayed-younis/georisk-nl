@@ -49,9 +49,26 @@ Target area: `config.py` gets a function that returns the bbox for the current `
 | B. One pass per province (NH, ZH, UT, FL) | Provinces as large blocks | Smaller RAM, few boundaries | 3 boundaries to handle; province edges cut catchments |
 | C. Res 5 tiles with a buffer | Process each tile + buffer, crop to the tile | Small RAM, parallel | A buffer fixes only edge effects smaller than the buffer; large catchments are still cut |
 
-**Rule: decide with a measurement, not a guess.** Measure peak RAM of `hydro_bluespot.py` on the Golden Tile (22.1 M valid pixels at 5 m, run took under 2 minutes).
-Our script keeps several `float64` arrays (about 8 bytes per pixel each); switching to `float32` is the first optimization (estimate: roughly halves array memory, not measured).
-The RAM at 24× the area is **(estimate)** 24 × the measured peak. If that fits the VM, use option A. If not, B, then C.
+**Measured on the Golden Tile** (`hydro_bluespot.py --max-area-ha 1`, DTM 4908 x 4566 = 22.4 M pixels, 22.1 M valid):
+
+| Metric | Value |
+|---|---|
+| Peak working set (RAM) | 2.37 GB (about 106 bytes per pixel) |
+| Peak committed memory | 3.25 GB (about 145 bytes per pixel) |
+| Time | about 60 s without writing; `fill_depressions` 30.7 s |
+| Test machine | 15.8 GB RAM |
+
+**Extrapolation (estimate, assumes memory grows linearly with pixel count; not tested at scale).** The AOI bbox pixel count is unknown until M1 publishes the AOI, so there are two bounds:
+- If pixels scale with land area (24x): about 57 GB RAM / 78 GB committed.
+- If the AOI bbox is about 100 x 100 km (400 M pixels at 5 m, an assumption): about 42 GB RAM / 58 GB committed.
+
+Consequences (estimate):
+- **Option A** needs a VM with roughly 64-96 GB RAM (with margin). This PC safely handles only about 50-75 M pixels (roughly 1,250-1,900 km² at 5 m).
+- **Option C** (one Res 5 tile of about 250 km² plus a buffer, about 10-15 M pixels) needs about 1.5-2.2 GB, so it fits easily, but it must handle tile boundaries.
+- **Option B** depends on province sizes (not computed).
+- Switching the `float64` arrays to `float32` would reduce memory further (not measured).
+
+**Decision rule:** if M0 allows a VM with about 96 GB RAM, use option A (simplest, no boundary artifacts). Otherwise use option C, with a buffer and an explicit check of results near tile edges. This is open question 2 in section 9.
 
 Whichever option is used, the 1 ha area filter (ADR-019) is applied on the final stitched result, not per tile, so components split by a boundary are not mis-sized.
 
@@ -101,7 +118,7 @@ These are NOT commitments. GEE quotas, PDOK limits and VM RAM can change them co
 
 ## 10. Implementation plan (nothing runs before the go)
 
-1. Measure peak RAM of the Golden Tile hydrology (local, safe, no VM).
+1. DONE: peak RAM of the Golden Tile hydrology measured (section 4).
 2. Convert hydro arrays to `float32` and re-check results are identical within rounding.
 3. `config.py`: `target_area()` by `RUN_MODE`, reading AOI/tiles only from the repo and the lake.
 4. Row-strip canopy; a prod mosaic writer (windowed COG writer).
