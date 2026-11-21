@@ -3,14 +3,18 @@
 Delivered on a 30 m grid (TIRS measures at 100 m), EPSG:28992.
 Summer (Jun-Aug) median of 2022-2026. LST = ST_B10 * 0.00341802 + 149.0 - 273.15.
 Cloud mask from QA_PIXEL: bit 3 (cloud) and bit 4 (cloud shadow), plus bit 0 (fill).
+Pixels outside the SCHEMA plausible range [-10, 60] C are set to NoData and counted
+(data/m2/work/lst_qa_notes.json + sidecar). They are NOT clipped.
 RUN_MODE=sample -> Golden Tile only. Raw GEE tiles stay untouched in bronze.
 """
+import json
 import os
 import sys
 import time
 from pathlib import Path
 
 import ee
+import numpy as np
 import rasterio
 
 from config import BRONZE, CRS, NODATA, RUN_MODE, SILVER, WORK, golden_tile
@@ -19,6 +23,7 @@ from raster_utils import check_raster, write_cog, write_sidecar
 
 RES = 30
 START, END = "2022-01-01", "2027-01-01"  # filtered to Jun-Aug below
+LST_MIN, LST_MAX = -10.0, 60.0           # SCHEMA.md section 2.1
 
 
 def mask_clouds(img):
@@ -59,6 +64,28 @@ def main():
     mosaic, transform = download_mosaic(
         lst, bbox, RES, BRONZE / "lst_sample_tiles", "lst", NODATA)
 
+    # ---- plausible-range check: out-of-range -> NoData (never clipped) ----
+    valid = mosaic != NODATA
+    bad = valid & ((mosaic < LST_MIN) | (mosaic > LST_MAX))
+    n_bad = int(bad.sum())
+    notes = {
+        "plausible_range_c": [LST_MIN, LST_MAX],
+        "valid_pixels_before": int(valid.sum()),
+        "pixels_out_of_range_set_to_nodata": n_bad,
+    }
+    if n_bad:
+        vals = mosaic[bad]
+        r, c = np.unravel_index(np.argmax(np.where(bad, mosaic, -np.inf)), mosaic.shape)
+        x, y = transform * (c + 0.5, r + 0.5)
+        notes.update(
+            out_of_range_min=float(vals.min()),
+            out_of_range_max=float(vals.max()),
+            max_value_location_rd=[float(x), float(y)],
+        )
+        mosaic = np.where(bad, np.float32(NODATA), mosaic).astype("float32")
+    (WORK / "lst_qa_notes.json").write_text(json.dumps(notes, indent=2), encoding="utf-8")
+    print(f"pixels outside [{LST_MIN}, {LST_MAX}] set to NoData: {n_bad}")
+
     tmp = WORK / "lst_tmp.tif"
     with rasterio.open(
         tmp, "w", driver="GTiff", height=mosaic.shape[0], width=mosaic.shape[1], count=1,
@@ -69,7 +96,7 @@ def main():
     out = SILVER / "lst_c" / "lst_c.tif"
     write_cog(tmp, out)
     tmp.unlink()
-    stats = check_raster(out, vmin=-10, vmax=60)
+    stats = check_raster(out, vmin=LST_MIN, vmax=LST_MAX)
 
     write_sidecar(
         out,
@@ -84,6 +111,7 @@ def main():
             "LST_C = ST_B10 * 0.00341802 + 149.0 - 273.15",
             "per-pixel median over all valid observations",
             "exported by GEE to EPSG:28992 at 30 m, nodata -9999, converted to COG",
+            f"{n_bad} pixels outside the SCHEMA range [{LST_MIN}, {LST_MAX}] C set to NoData (not clipped)",
         ],
         effective_resolution_note=(
             "TIRS thermal sensor native resolution is 100 m; delivered on a 30 m grid. "

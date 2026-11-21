@@ -1,10 +1,13 @@
 """Central configuration for M2 (raster engineer).
 
-Everything here is derived from the shared contracts (docs/SCHEMA.md) and
-config/golden_tile.yaml. No secrets are stored here (they live in .env).
+Everything here is derived from the shared contracts (docs/SCHEMA.md v1.1) and
+config/golden_tile.yaml. The Golden Tile cells come from src/common/tiles.py
+(single source of truth, 12 contiguous H3 res-6 cells). No secrets are stored
+here (they live in .env).
 """
 import math
 import os
+import sys
 from pathlib import Path
 
 import h3
@@ -16,6 +19,11 @@ from shapely.ops import transform, unary_union
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env")
+
+# make `import common...` work when a script is run directly from src/m2_raster
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from common.tiles import golden_cells  # noqa: E402
 
 # ---- run mode -------------------------------------------------------------
 RUN_MODE = os.getenv("RUN_MODE", "sample").strip().lower()
@@ -48,11 +56,19 @@ def _snap_out(bounds, step=GRID_SNAP_M):
 
 
 def golden_tile():
-    """Return dict with the H3 cells, bbox (EPSG:28992, snapped) and area of the Golden Tile."""
+    """Return dict with the H3 cells, bbox (EPSG:28992, snapped) and area of the Golden Tile.
+
+    Cells come from common.tiles.golden_cells(), using the parameters in
+    config/golden_tile.yaml (center.lat/lng, h3_resolution, cell_count).
+    """
     with open(ROOT / "config" / "golden_tile.yaml", encoding="utf-8") as f:
-        g = yaml.safe_load(f)["golden_tile"]
-    center = h3.latlng_to_cell(g["center_lat"], g["center_lng"], g["resolution"])
-    cells = sorted(h3.grid_disk(center, g["ring"]))
+        g = yaml.safe_load(f)
+    cells = sorted(golden_cells(
+        lat=g["center"]["lat"],
+        lng=g["center"]["lng"],
+        res=g["h3_resolution"],
+        count=g["cell_count"],
+    ))
 
     to_rd = Transformer.from_crs("EPSG:4326", CRS, always_xy=True).transform
     polys = []
@@ -60,11 +76,14 @@ def golden_tile():
         ring = [(lng, lat) for lat, lng in h3.cell_to_boundary(c)]  # h3 v4 returns (lat, lng)
         polys.append(transform(to_rd, Polygon(ring)))
     union = unary_union(polys)
+
+    approx = g.get("approx_area_km2")
+    expected = (approx * 0.9, approx * 1.1) if approx else (0.0, float("inf"))  # +-10% (assumption)
     return {
         "cells": cells,
         "bbox": _snap_out(union.bounds),
         "area_km2": union.area / 1e6,
-        "expected_area_km2_range": g["expected_area_km2_range"],
+        "expected_area_km2_range": expected,
     }
 
 
@@ -75,7 +94,7 @@ if __name__ == "__main__":
     h = (t["bbox"][3] - t["bbox"][1]) / 1000
     print("RUN_MODE      :", RUN_MODE)
     print("cells         :", len(t["cells"]))
-    print("tile area km2 :", round(t["area_km2"], 1), f"(expected {lo}-{hi})")
+    print("tile area km2 :", round(t["area_km2"], 1), f"(expected {lo:.1f}-{hi:.1f})")
     print("bbox 28992    :", t["bbox"])
     print("bbox size km  :", round(w, 1), "x", round(h, 1))
     print("data folder   :", DATA)
