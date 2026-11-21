@@ -55,6 +55,7 @@ Target area: `config.py` gets a function that returns the bbox for the current `
 |---|---|
 | Peak working set (RAM) | 2.37 GB (about 106 bytes per pixel) |
 | Peak committed memory | 3.25 GB (about 145 bytes per pixel) |
+| float32 variant (peak RAM / committed) | 2.11 GB / 2.99 GB, results identical |
 | Time | about 60 s without writing; `fill_depressions` 30.7 s |
 | Test machine | 15.8 GB RAM |
 
@@ -66,7 +67,7 @@ Consequences (estimate):
 - **Option A** needs a VM with roughly 64-96 GB RAM (with margin). This PC safely handles only about 50-75 M pixels (roughly 1,250-1,900 km² at 5 m).
 - **Option C** (one Res 5 tile of about 250 km² plus a buffer, about 10-15 M pixels) needs about 1.5-2.2 GB, so it fits easily, but it must handle tile boundaries.
 - **Option B** depends on province sizes (not computed).
-- Switching the `float64` arrays to `float32` would reduce memory further (not measured).
+- Switching the `float64` arrays to `float32` was measured on the Golden Tile (separate test script, the published `hydro_bluespot.py` is unchanged): peak RAM 2.11 GB (about 94 bytes per pixel), peak committed 2.99 GB. `flow_acc` and `bluespot_depth` are identical pixel by pixel to the float64 run (max difference 0.0). Saving is only about 11%: most memory is inside pysheds. Linear extrapolation (estimate, one data point): about 50 GB RAM / 72 GB committed at 24x pixels, so option A still needs a big-RAM VM.
 
 **Decision rule:** if M0 allows a VM with about 96 GB RAM, use option A (simplest, no boundary artifacts). Otherwise use option C, with a buffer and an explicit check of results near tile edges. This is open question 2 in section 9.
 
@@ -119,7 +120,7 @@ These are NOT commitments. GEE quotas, PDOK limits and VM RAM can change them co
 ## 10. Implementation plan (nothing runs before the go)
 
 1. DONE: peak RAM of the Golden Tile hydrology measured (section 4).
-2. Convert hydro arrays to `float32` and re-check results are identical within rounding.
+2. DONE (test script only): `float32` hydro arrays give identical results (pixel by pixel) and about 11% less memory. Adopt `float32` in `hydro_bluespot.py` as part of the prod code.
 3. `config.py`: `target_area()` by `RUN_MODE`, reading AOI/tiles only from the repo and the lake.
 4. Row-strip canopy; a prod mosaic writer (windowed COG writer).
 5. Prod gating in `publish_m2.py` (`--confirm-prod`).
