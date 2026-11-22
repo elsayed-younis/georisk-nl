@@ -147,7 +147,7 @@ Serialized `networkx` graph (pickle or GraphML).
 | Product path | Source | Native res | Delivered | Unit | Range |
 |---|---|---|---|---|---|
 | `silver/rasters/ndvi` | Sentinel-2 SR | 10 m | 10 m | index | [-1, 1] |
-| `silver/rasters/lst_c` | Landsat 8/9 | 100 m (TIRS) | 30 m | °C | [-10, 60] |
+| `silver/rasters/lst_c` | Landsat 8/9 | 100 m (TIRS) | 30 m | °C | [-10, 70] (widened from 60 after verifying 62.4 °C industrial roofs) |
 | `silver/rasters/ndsm` | AHN DSM − DTM | 0.5 m | 5 m | m | ≥0 (ADR-019) |
 | `silver/rasters/flow_acc` | pysheds D8 | 5 m | 5 m | m² | ≥0 |
 | `silver/rasters/bluespot_depth` | DTM filled − original | 5 m | 5 m | m | ≥0 (min 2cm, ≤1 ha filter, no depth cap; ADR-019) |
