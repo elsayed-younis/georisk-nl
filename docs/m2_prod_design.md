@@ -1,6 +1,6 @@
 # M2 — Prod mode design (full Randstad)
 
-Owner: M2 · Branch: `feature/m2-prod` · Revision 2.2 (seam test results integrated: 3 km buffer is NOT enough)
+Owner: M2 · Branch: `feature/m2-prod` · Revision 2.3 (M0 decisions on 9 km buffer / bronze / LST range, CLMS API results, bronze_upload.py)
 Status: **DESIGN ONLY. No prod code is run and no VM is started until M0 gives the go**
 (after the Golden Tile products pass end-to-end QA in M3 and M4, per `docs/WORKFLOW.md` §2).
 
@@ -31,12 +31,24 @@ Status: **DESIGN ONLY. No prod code is run and no VM is started until M0 gives t
 5. **Imperviousness:** prod must use the CLMS API (keys only in `.env`, never in Git), with rate limiting and backoff retries. Design a fallback official source (CDSE/Copernicus) if it raises reliability. No manual browser download in prod.
 6. **Tiles:** M1 already uploaded the AOI; after M1's PR is merged M3 generates `randstad_tiles.yaml` and tells M2.
 
+## 2.1 M0 follow-up decisions (23 Nov 2026 session, after the seam test)
+
+| # | Decision | Status |
+|---|---|---|
+| 1 | **Hydrology prod:** H3 res 5 tiles, chosen by cells that **intersect** `randstad_land` (not by cell centre only). **Buffer 9 km approved, conditional on a successful dry-run on 2 res 5 tiles** (one inland, one coast / large basin) **and measured real RAM** before the full run. On a 32 GB VM: **1-2 workers at most**. Expected time 2-3 h is accepted | decided, conditional |
+| 2 | **Upload:** option (a): only the raw files go to `bronze/samples/m2_<source>` by script. The 12 published silver runs are **not** re-uploaded (M3 is already working on them) | decided |
+| 3 | **imperviousness prod:** CLMS API only (no manual upload). The manual sample zips are **not** uploaded. Run the API script on the Golden Tile and upload automatically to `bronze/samples/m2_imperviousness` | decided, **done** (see section 12) |
+| 4 | **bronze in prod:** everything on the VM directly (GEE / CLMS / AHN download -> bronze -> processing -> silver) | decided |
+| 5 | **LST valid range [-10, 70]** (10 pixels at 60.01-62.36 C were checked on the maps: real factory roofs); applied in prod, the Golden Tile is not re-run. ndvi and ndsm are closed. The 8,255 figure was cleaned to 8,850 in the docs | decided |
+| 6 | M1 uploads the AOI PR; M3 generates `randstad_tiles.yaml` with the intersection rule after M0 merges the AOI PR | **open, waiting** |
+| 7 | VM: 100 USD credit, 15-20 USD accepted, auto-shutdown and Deallocate mandatory. **Check the vCPU quota** (4 vCPU / 32 GB is the assumption) | **quota not checked yet** |
+
 ## 3. Dependencies (blocking)
 
 1. M1's AOI PR merged and M3's `randstad_tiles.yaml` filled (the AOI itself is already readable in silver).
 2. M0 go signal after M3/M4 finish the Golden Tile.
 3. Azure vCPU quota check (M2, from the Azure account).
-4. A CLMS API key from the M2 CLMS account (never pasted in chat or Git).
+4. CLMS service key file (done: authentication works; the file lives outside the repo, its path is given by `CLMS_SERVICE_KEY_FILE` in `.env`, never pasted in chat or Git).
 
 ## 4. Hydrology (the hard part)
 
@@ -91,7 +103,7 @@ Tile rules: tile cores are the H3 cells themselves; each output pixel belongs to
   - **3 km (M0's earlier proposal) is not enough. 6 km is not enough either.** 9 km is the smallest buffer tested that gives a pixel-identical result.
   - **Limits of this result:** one cut, one area (Utrecht, flat inland). Coast, large river basins and polders may need more than 9 km. 9 km is a proven minimum for this case, not a guarantee for the whole AOI. The test is also a block cut, not a Res 5 tile layout.
   - **Unknown:** whether the bluespot differences come from the fill itself or from the 1 ha filter applied per block (the hypothesis above is still unconfirmed; the 9 km result does not separate the two).
-  - **Next:** dry-run on 2 real Res 5 tiles with a 9 km buffer (compare against a larger buffer, e.g. 12 km, on a coastal or river tile) and measure real RAM and time.
+  - **Next:** dry-run on 2 real Res 5 tiles with a 9 km buffer (one inland, one coast / large basin; compare against a larger buffer, e.g. 12 km, on the coastal or river tile) and measure real RAM and time. M0 approved 9 km only on condition that this dry-run succeeds; on a 32 GB VM use 1-2 workers at most.
 
 ## 5. Per-product strategy
 
@@ -102,7 +114,7 @@ Tile rules: tile cores are the H3 cells themselves; each output pixel belongs to
 | ndsm (+ dtm_5m, dsm_5m) | PDOK WCS, 25 windows of 1000×1000 px | Same windows over the bbox (about 1,058 M px), resume per window; mask afterwards | PDOK limits and failures at about 47× the requests (unmeasured) |
 | flow_acc, bluespot_depth | pysheds, one pass | Per tile or block, see section 4 | seams, RAM |
 | canopy_fraction | 2×2 block mean of nDSM | Same, in row strips (never load the whole nDSM) | RAM if loaded whole |
-| imperviousness | manual CLMS download, 2 tiles | **CLMS API** (M0), keys in `.env`, rate limiting and backoff, then the same mosaic/reproject code | API behaviour not checked yet; needs a key from the M2 CLMS account |
+| imperviousness | manual CLMS download, 2 tiles (job 17911) | **CLMS API** (M0): `clms_client.py`, service key file outside the repo, backoff, then the same mosaic/reproject code (255 = NoData). Works on the Golden Tile, see section 12 | rate limit and max bbox size unknown; the API returns whole 100x100 km tiles; a whole-AOI request is untested |
 
 Masking uses `silver/aoi/randstad_land` (M1's output), read-only. It is read with `duckdb` + `shapely`, which are already installed, so no new dependency is needed.
 
@@ -117,7 +129,7 @@ One mosaic COG per product for the whole bbox (+500 m margin), written window by
 - `publish_m2.py` refuses `--upload` unless `RUN_MODE=sample`. For prod: `RUN_MODE=prod` plus a hand-typed `--confirm-prod`. Never a default.
 - One `lake.publish` per product (`rasters/<name>`) with `product.json`, `qa_report.json` and the sidecar. The prod `qa_report.json` records `run_mode=prod`, the AOI `run_id` and the tile/block list used.
 - No Delete: a bad prod run cannot be removed by us. So: full local QA (`qa_raster()`, previews, counts) **before** any prod upload, and one product first.
-- **Raw archive to bronze in both stages (M0):** a bronze upload script (does not exist yet). Sample: `bronze/samples/m2_<source>` (AHN windows, GEE tiles, CLMS zips). Prod: `bronze/m2_<source>`. One `lake.publish` call per source, so all its files share one `run_id`. Before writing the script, read `lake.py`: if `RUN_MODE=sample` already prefixes `samples/` automatically for bronze, the path would become `bronze/samples/samples/...` **(unchecked)**. Uploading the CLMS zips also makes the `notes` of the published sample `imperviousness` true.
+- **Raw archive to bronze in both stages (M0):** a bronze upload script (`src/m2_raster/bronze_upload.py`; imperviousness only so far, AHN windows and GEE exports are not covered yet). Sample: `bronze/samples/m2_<source>` (AHN windows, GEE tiles, CLMS zips). Prod: `bronze/m2_<source>`. One `lake.publish` call per source, so all its files share one `run_id`. Checked (22 Nov): `lake.publish` adds `samples/` automatically only for containers other than bronze, so for bronze the product string `samples/m2_<source>` is written by hand and the path does not double. `lake.publish` also writes `_manifest.json` and `_SUCCESS` itself (no manual `_SUCCESS`). `bronze_upload.py` is a dry-run by default, needs `--upload`, refuses anything except `RUN_MODE=sample`, scans text files for secrets and keeps a marker so a source is never uploaded twice. First real upload (imperviousness): `bronze/samples/m2_imperviousness/run_id=20261122T170044669Z-abf8` (`task_45084955747.zip` + `request.json`). This was the first Azure upload with the `lake.py` that includes the Issue #10 fix. Uploading the CLMS zips also makes the `notes` of the published sample `imperviousness` true.
 
 ## 8. VM
 
@@ -147,14 +159,48 @@ These can change completely with GEE quotas, PDOK limits and VM RAM.
 3. AOI masking (fine: AOI + 500 m; coarse: `all_touched=True`).
 4. Windowed mosaic COG writer; canopy in row strips.
 5. Hydrology tile driver (9 km buffer, crop to core, stitch) + seam report, using `float32` arrays (identical results on the Golden Tile, about 11% less memory).
-6. Bronze upload scripts (sample first, no re-upload of anything already published), after checking how `lake.py` routes bronze in sample mode.
-7. CLMS API client (keys from `.env`, rate limiting, backoff) after reading its documentation.
+6. Bronze upload scripts (sample first, no re-upload of anything already published): `lake.py` routing checked; `bronze_upload.py` done for imperviousness; AHN windows and GEE exports still to add.
+7. CLMS API client: `src/m2_raster/clms_client.py` done and run on the Golden Tile (22 Nov); a prod-scale request (whole AOI), rate limits and max bbox size are still unmeasured.
 8. `--confirm-prod` gating in `publish_m2.py`.
 9. Dry-run the whole prod code path on a small area (2 res-5 tiles) locally.
 10. Wait for M0's go, then the VM, one product first.
 
 ## 11. Open items
 
-- **M2:** Azure vCPU quota; CLMS API key and API behaviour; seam test.
-- **M0:** decide the buffer: the seam test shows 3 km (and 6 km) are not enough and 9 km is the smallest proven; confirm 9 km, pending the 2-tile dry-run. Also confirm the corrected hydrology numbers: option A is high risk even on 128 GB; at about 20 GB per block you need about 10 blocks of 50 km core, while 3–4 blocks would be about 40–50 GiB each (estimate), or 43 Res 5 tiles at about 3.3 GiB (final list from M3); where the GEE/CLMS steps may run (PC or VM), given M0's request to upload the raw prod archive from the VM.
+- **M2:** Azure vCPU quota (not checked yet); CLMS prod-scale request, rate limit and max bbox size; dry-run on 2 res 5 tiles with real RAM and time (condition for the 9 km buffer).
+- **M0 (buffer decided, see 2.1; what remains from rev 2.2):** confirm the corrected hydrology numbers: option A is high risk even on 128 GB; at about 20 GB per block you need about 10 blocks of 50 km core, while 3–4 blocks would be about 40–50 GiB each (estimate), or 43 Res 5 tiles at about 3.3 GiB (final list from M3); where the GEE/CLMS steps may run (PC or VM), given M0's request to upload the raw prod archive from the VM.
 - **M3:** `randstad_tiles.yaml` after M1's AOI PR is merged.
+
+## 12. CLMS API (imperviousness 2024, prod) - rev 2.3
+
+**Authentication (works, 22 Nov):** a service key JSON file (not a single key), stored outside the repo; its path
+is read from `CLMS_SERVICE_KEY_FILE` in `.env` (a default path is used if unset). The client signs a JWT (RS256) and
+exchanges it at the token URI for a bearer token (expires_in 3600). The token is not sent to the download server.
+
+**Dataset:** `Imperviousness Density 2024 (raster 10 m and 100 m), Europe, 3-yearly`, UID
+`0b1406290f6948c6b8cfac829119610b`. DatasetDownloadInformationID for 10 m GeoTIFF:
+`42cc194d-fa7e-4dca-8adc-ca5448c9a111` (100 m: `454d566e-4297-4935-a2e9-ce94211ef539`; confidence layer 10 m:
+`9ba27609-97e8-4cb4-ac72-ced7917b0c22`). The IDs come from the dataset page itself; the `@search` result returned
+them empty. Available projections: 4326, 3035, 3857, 4258 (no 28992; reprojection is ours).
+
+**Flow:** `@datarequest_post` -> TaskID -> poll `@datarequest_status_get` until `Finished_ok` -> `DownloadURL` (zip,
+valid 72 h).
+
+**Verified on the Golden Tile (22 Nov):**
+- **BoundingBox order is `[lon_min, lat_max, lon_max, lat_min]`.** The N,E,S,W order written in the documentation text
+  was rejected (code M-002); the numeric example in the documentation was right.
+- **Download 403:** the Azure gateway in front of the download server rejects the default `requests` User-Agent
+  (not a permission or token problem). A normal User-Agent works, and so does one with the project name
+  (`georisk-nl-m2/1.0 (research; github.com/elsayed-younis/georisk-nl)`).
+- **The API returns whole tiles, not a clip:** nested zip with a 100 x 100 km uint8 GeoTIFF in EPSG:3035
+  (10000 x 10000 px, no nodata tag) plus lyr/qml/sld files. The bbox only selects tiles; clipping and reprojection
+  to 28992 are ours. The Golden Tile request returned 2 tiles (`E39N32`, `E40N32`), 40.4 MB, about 93 s.
+  All 441 test points over the Golden Tile bbox are covered.
+- **Identical to the manual download:** both tiles are pixel-identical to the manual job 17911 tiles (0 differing
+  pixels of 100 M each), so the published silver `imperviousness` run does not change.
+- **Value 255:** 33.77% of tile E39N32 (the west tile, with sea), 0% of E40N32; values 0-100 otherwise. 255 is
+  treated as "outside area" = NoData (the sample code already does this); the documentation does not confirm it.
+
+**Unknown / not tested:** rate limit, maximum request size, and a whole-AOI request (would return many tiles;
+expect to split the AOI into several requests and clip tile by tile). The CDSE fallback (M0, section 2 point 5) is
+not designed yet.
