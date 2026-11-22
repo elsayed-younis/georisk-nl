@@ -7,3 +7,5 @@ pyyaml
 requests
 PyJWT
 cryptography
+# pyarrow 26.0.1 needs NumPy 2; pinned to 20.0.0, checked locally with NumPy 1.26.4
+pyarrow==20.0.0
