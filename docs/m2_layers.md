@@ -41,7 +41,7 @@ Owner: M2 (Raster & Remote Sensing Engineer) · Contract: `docs/SCHEMA.md` §2 (
 
 **ndvi** — Sentinel-2 SR Harmonized, SCL masks classes 3, 8, 9, 10, 11, summer median 2022–2026. Download is split into 16 GEE windows (memory limit).
 
-**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL`; summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). Pixels outside the contract range [-10, 60] °C are set to **NoData, not clipped** (10 of 622,498 pixels on the Golden Tile; the maximum was 62.36 °C at RD (127275, 456825)). Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`. The location was not inspected on the ground.
+**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL` (bits 0, 3 and 4 are masked; bits 1 and 2 are not masked, a decision whose effect was not measured); summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). The published Golden Tile run set pixels outside [-10, 60] °C to **NoData, not clipped** (10 of 622,498 pixels, 60.01 to 62.36 °C; the maximum was at RD (127275, 456825)). Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`. These 10 pixels were checked on the maps and are real factory roofs. M0 then widened the valid range to **[-10, 70] °C** (SCHEMA v1.1): it applies in prod, and the Golden Tile was not re-run.
 
 **water_mask** — water where SCL = 6 in ≥ 50% of valid summer observations.
 
@@ -140,7 +140,7 @@ Listing check: 12 runs, each with `.tif`, sidecar, `product.json`, `qa_report.js
 ### Open points for M0
 
 - `ndvi` runtime (431 s) is above the 5-minute limit.
-- LST: 10 pixels above 60 °C became NoData (contract range); if the values are real, the range may need widening.
+- LST: closed. The 10 pixels above 60 °C are real; M0 widened the range to [-10, 70] (applies in prod; the Golden Tile is not re-run).
 - `ndsm` maximum 175.9 m not verified.
 - `imperviousness` 2024 was downloaded manually (account required); the prod run needs a CLMS API or manual download for the whole Randstad.
 
