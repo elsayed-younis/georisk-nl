@@ -1,6 +1,6 @@
 # M2 — Prod mode design (full Randstad)
 
-Owner: M2 · Branch: `feature/m2-prod` · Revision 2.3 (M0 decisions on 9 km buffer / bronze / LST range, CLMS API results, bronze_upload.py)
+Owner: M2 · Branch: `feature/m2-prod` · Revision 2.4 (adds: Azure VM size / region checks, bronze upload of all Golden Tile sources, seam_test.py in repo; rev 2.3 was: M0 decisions on 9 km buffer / bronze / LST range, CLMS API results)
 Status: **DESIGN ONLY. No prod code is run and no VM is started until M0 gives the go**
 (after the Golden Tile products pass end-to-end QA in M3 and M4, per `docs/WORKFLOW.md` §2).
 
@@ -41,13 +41,30 @@ Status: **DESIGN ONLY. No prod code is run and no VM is started until M0 gives t
 | 4 | **bronze in prod:** everything on the VM directly (GEE / CLMS / AHN download -> bronze -> processing -> silver) | decided |
 | 5 | **LST valid range [-10, 70]** (10 pixels at 60.01-62.36 C were checked on the maps: real factory roofs); applied in prod, the Golden Tile is not re-run. ndvi and ndsm are closed. The 8,255 figure was cleaned to 8,850 in the docs | decided |
 | 6 | M1 uploads the AOI PR; M3 generates `randstad_tiles.yaml` with the intersection rule after M0 merges the AOI PR | **open, waiting** |
-| 7 | VM: 100 USD credit, 15-20 USD accepted, auto-shutdown and Deallocate mandatory. **Check the vCPU quota** (4 vCPU / 32 GB is the assumption) | **quota not checked yet** |
+| 7 | VM: 100 USD credit, 15-20 USD accepted, auto-shutdown and Deallocate mandatory. **Check the vCPU quota** (4 vCPU / 32 GB is the assumption) | quota checked, **32 GB size not deployable**, see 2.2 (waiting for M0) |
+
+## 2.2 VM decision and Azure checks (22-23 Nov 2026) - rev 2.4
+
+**M0 decision (22 Nov):** hydrology prod VM = `Standard_E4ds_v4` (4 vCPU / 32 GiB / 150 GiB temp SSD for work files), fallback `Standard_E4as_v4`, on **my** subscription (Azure for Students, 100 USD credit). M0's cost estimate is 3-6 USD. Auto-shutdown and Deallocate are mandatory. Option A (whole AOI at once) is closed. No VM until: M1's AOI PR, M3's `randstad_tiles.yaml` (intersection rule), and M0's go.
+
+**What was checked in the Azure Portal (no VM was created, no repo change):**
+
+1. Azure CLI is not installed, so the SKU check M0 suggested (`az vm list-skus`) was done through the Portal (Create VM page) instead.
+2. Region `Germany West Central` returns "No results" in the Region box. Typing `Europe` lists only 5 regions: North Europe, West Europe, France Central, Norway East, Switzerland North. **Inference (no explicit message): Germany West Central is not allowed for this subscription.** The quota check in `v16.md` section 6 was done on Germany West Central, so it does not apply to the create-VM regions.
+3. Quota (CSV export) is identical in all 5 regions: Total Regional vCPUs = 6, Spot = 3, EASv4 / EDSv4 / ESv3 / Ev3 / Ev4 = 4 vCPU each, every E v5/v6/v7 family = 0.
+4. `Standard_E4ds_v4` in West Europe: "Size not available", reason `NotAvailableForSubscription`, "Find deployable options" found nothing. So the quota is enough but the size itself is blocked for this subscription. Specs shown: 4 vCPU, 32 GiB, 150 GiB local, about 252.58 USD/month. The other E-series sizes tried were also not usable (exact list not recorded).
+5. Unfiltered size list: the sizes that are actually deployable are **B-series v2 only**: B2ts_v2 (2 vCPU / 1 GiB), B2ls_v2 (2 / 4), B2s_v2 (2 / 8), B4ls_v2 (4 / 8), **B4s_v2 (4 / 16 GiB, about 140 USD/month)**. The rest are blocked: Size not available, Insufficient quota (family or regional), Unsupported availability zone (zone 1).
+6. Constrained-vCPU sizes (e.g. DS14-4_v2: 4 vCPU / 112 GiB, 1108 USD/month; E16-4ds: 4 vCPU / 128 GiB) appear in the list. Their blocking reason was **not checked**. Even if deployable, the price makes them impractical. (From general knowledge, not verified: the regional quota counts the constrained vCPU, the family quota counts the parent family, which is probably 0 here.)
+
+**Consequence:** a 32 GiB VM is not available on this subscription. The largest deployable size is 16 GiB. The hydrology estimate is about 9-10 GiB per worker (float64) or 8.5-9 GiB (float32) for a res 5 tile + 9 km buffer **(estimate, never measured on Linux or on a 64 M px tile)**, so 16 GiB may be enough for **one** worker with a narrow margin, and not for two.
+
+**Reported to M0 (23 Nov), waiting for a decision.** Options given: (a) M0 creates the VM on his subscription; (b) request a quota or restriction increase on mine (not guaranteed for a student subscription); (c) B4s_v2 with 1 worker on res 5 tiles after a dry-run with measured RAM, and if that is not enough, smaller tiles (res 6), which is a design change that needs M0's approval. M2 does not change the design on its own.
 
 ## 3. Dependencies (blocking)
 
 1. M1's AOI PR merged and M3's `randstad_tiles.yaml` filled (the AOI itself is already readable in silver).
 2. M0 go signal after M3/M4 finish the Golden Tile.
-3. Azure vCPU quota check (M2, from the Azure account).
+3. Azure VM: quota checked, but no 32 GiB size is deployable on the student subscription (see 2.2). **M0 must decide** (his subscription, quota increase, or B4s_v2 16 GiB with 1 worker).
 4. CLMS service key file (done: authentication works; the file lives outside the repo, its path is given by `CLMS_SERVICE_KEY_FILE` in `.env`, never pasted in chat or Git).
 
 ## 4. Hydrology (the hard part)
@@ -133,7 +150,7 @@ One mosaic COG per product for the whole bbox (+500 m margin), written window by
 
 ## 8. VM
 
-- Check the vCPU quota first. Example from M0: E4s_v5 = 4 vCPU, 32 GB.
+- **Status (rev 2.4):** M0 chose `Standard_E4ds_v4` (4 vCPU / 32 GiB), but it returns `NotAvailableForSubscription` on my student subscription. Largest deployable size found: `B4s_v2` (4 vCPU / 16 GiB). Waiting for M0 (section 2.2). Nothing in this design is final until RAM is measured on the target VM.
 - Budget up to about 15–20 USD for the full run; auto-shutdown and Deallocate when finished or idle; report the cost to M0.
 - **Open choice:** only hydrology needs RAM. The GEE and CLMS steps are network-bound and could run on the local PC (15.8 GB) to save VM hours; the VM would then run the hydrology. But M0 asked for the full raw prod archive to be uploaded to bronze directly from the VM, so downloading on the PC would need a second upload path or a long upload from home. To be decided with M0 (cost, simplicity and the raw-archive rule).
 - Disk: raw + work + silver for one run, tens of GB **(unmeasured)**.
@@ -159,7 +176,7 @@ These can change completely with GEE quotas, PDOK limits and VM RAM.
 3. AOI masking (fine: AOI + 500 m; coarse: `all_touched=True`).
 4. Windowed mosaic COG writer; canopy in row strips.
 5. Hydrology tile driver (9 km buffer, crop to core, stitch) + seam report, using `float32` arrays (identical results on the Golden Tile, about 11% less memory).
-6. Bronze upload scripts (sample first, no re-upload of anything already published): `lake.py` routing checked; `bronze_upload.py` done for imperviousness; AHN windows and GEE exports still to add.
+6. Bronze upload scripts (sample first, no re-upload of anything already published): `lake.py` routing checked; `bronze_upload.py` supports `--source all`; all 8 Golden Tile sources are on `bronze/samples/` (do not re-upload). Still to add: prod routing (`bronze/m2_<source>`) for the VM.
 7. CLMS API client: `src/m2_raster/clms_client.py` done and run on the Golden Tile (22 Nov); a prod-scale request (whole AOI), rate limits and max bbox size are still unmeasured.
 8. `--confirm-prod` gating in `publish_m2.py`.
 9. Dry-run the whole prod code path on a small area (2 res-5 tiles) locally.
@@ -167,7 +184,8 @@ These can change completely with GEE quotas, PDOK limits and VM RAM.
 
 ## 11. Open items
 
-- **M2:** Azure vCPU quota (not checked yet); CLMS prod-scale request, rate limit and max bbox size; dry-run on 2 res 5 tiles with real RAM and time (condition for the 9 km buffer).
+- **M0 (new, rev 2.4):** VM decision, because no 32 GiB size is deployable on M2's student subscription (section 2.2).
+- **M2:** CLMS prod-scale request, rate limit and max bbox size; dry-run on 2 res 5 tiles with real RAM and time (condition for the 9 km buffer).
 - **M0 (buffer decided, see 2.1; what remains from rev 2.2):** confirm the corrected hydrology numbers: option A is high risk even on 128 GB; at about 20 GB per block you need about 10 blocks of 50 km core, while 3–4 blocks would be about 40–50 GiB each (estimate), or 43 Res 5 tiles at about 3.3 GiB (final list from M3); where the GEE/CLMS steps may run (PC or VM), given M0's request to upload the raw prod archive from the VM.
 - **M3:** `randstad_tiles.yaml` after M1's AOI PR is merged.
 
