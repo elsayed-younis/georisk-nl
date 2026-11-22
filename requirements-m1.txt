@@ -7,5 +7,7 @@ networkx
 requests
 python-dotenv
 azure-storage-blob
+duckdb
+h3
 jupyterlab
 matplotlib
