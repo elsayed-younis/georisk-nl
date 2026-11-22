@@ -1,6 +1,6 @@
 # M2 — Prod mode design (full Randstad)
 
-Owner: M2 · Branch: `feature/m2-prod` · Revision 2.1 (M0 decisions integrated, real AOI numbers added, review fixes)
+Owner: M2 · Branch: `feature/m2-prod` · Revision 2.2 (seam test results integrated: 3 km buffer is NOT enough)
 Status: **DESIGN ONLY. No prod code is run and no VM is started until M0 gives the go**
 (after the Golden Tile products pass end-to-end QA in M3 and M4, per `docs/WORKFLOW.md` §2).
 
@@ -71,7 +71,7 @@ Tile selection note: the 43 count uses cells whose centre is inside the AOI. A c
 
 ### 4.4 Recommendation
 
-**Default: H3 res 5 tiles with a 3 km buffer.** Each tile (with buffer) has about the same pixel count as the Golden Tile run (22 M), so its cost (about 1 minute, 3.25 GiB) is measured on one similar-size tile (Utrecht, Windows), not extrapolated by area. Terrain (polders, coast, many NoData pixels) can change `fill_depressions` time and memory, and a Linux VM may report memory differently. Re-measure on the first real tile. It fits a 4 vCPU / 32 GB VM, and 3–4 tiles can run in parallel (about 10 GiB). Fallbacks: 50 km square blocks (about 18 GiB each, sequential, fewer seams) or, if a large VM is allowed, fewer and bigger blocks.
+**Default: H3 res 5 tiles with a buffer of at least 9 km (proven on one cut only, see 4.5).** The earlier 3 km buffer is NOT enough (seam test). With a 9 km buffer a tile is about 40 km wide, roughly 64 M px, so its cost is about 3x the Golden Tile run (1 minute, 3.25 GiB at 22 M px): **(estimate)** about 9-10 GiB committed (float64) or 8.5-9 GiB (float32) per tile and about 3 minutes. Not measured on a 64 M px tile. Terrain (polders, coast, many NoData pixels) can change `fill_depressions` time and memory, and a Linux VM may report memory differently. Re-measure on the first real tile. It should still fit a 4 vCPU / 32 GB VM, but only 2 tiles in parallel (about 20 GiB) **(estimate)**; the dry-run on 2 tiles must measure real RAM first. Fallbacks: 50 km square blocks (about 18 GiB each, sequential, fewer seams) or, if a large VM is allowed, fewer and bigger blocks.
 
 Tile rules: tile cores are the H3 cells themselves; each output pixel belongs to exactly one tile (pixel-centre rule), and buffers and windows are snapped to multiples of 30 m so the 5, 10 and 30 m grids stay aligned in the mosaic.
 
@@ -79,7 +79,19 @@ Tile rules: tile cores are the H3 cells themselves; each output pixel belongs to
 
 - A buffer fixes edge effects in depression filling, but **it cannot restore flow that comes from far upstream**. Large rivers crossing a block edge will probably have a truncated `flow_acc` even with 3 km. **(my reasoning from how accumulation works; not tested)**
 - The 1 ha filter (ADR-019): a component of 1 ha or less always lies inside the buffered block of the block that owns its centre, so the filter can be applied per buffered block and then cropped to the core. **(hypothesis, to be verified by the seam test)** Components larger than 1 ha are removed either way.
-- **Seam test (local, before any VM):** run the hydrology on the Golden Tile DTM as one block (monolithic, already done) and as two or more blocks with a 3 km buffer, then compare `flow_acc` and `bluespot_depth` along the cut lines (pixel differences, count of changed pixels, max difference). The Golden Tile has the same pixel count as a prod tile, so the sub-blocks used in this test are smaller than a prod tile and have more cut lines per area, which makes it a harsher test. The result decides between tiles and larger blocks and is reported to M0.
+- **Seam test (local, done on the Golden Tile):** the DTM (4908 x 4566 px) was cut into a west and an east block at column 2454 and compared with the full published result (`seam_test.py`, report: `data/m2/work/seam/seam_report.json`).
+
+| Buffer | flow_acc: changed px | bluespot_depth: changed px (crossed 2 cm) | Where |
+|---|---|---|---|
+| none | 1,397,140 (6.3% of 22,084,633 valid) | 143,153 (6.8%) | along the cut |
+| 3 km | 103,606 (0.47%) | 7,424 (0.35%) | zero beyond 3 km from the cut |
+| 6 km | 103,822 | 8,307 | zero beyond 3 km from the cut; max flow_acc diff about 1.74 M m2 |
+| **9 km** | **0** | **0** | no differences, no flips, no nodata mismatch at any distance |
+
+  - **3 km (M0's earlier proposal) is not enough. 6 km is not enough either.** 9 km is the smallest buffer tested that gives a pixel-identical result.
+  - **Limits of this result:** one cut, one area (Utrecht, flat inland). Coast, large river basins and polders may need more than 9 km. 9 km is a proven minimum for this case, not a guarantee for the whole AOI. The test is also a block cut, not a Res 5 tile layout.
+  - **Unknown:** whether the bluespot differences come from the fill itself or from the 1 ha filter applied per block (the hypothesis above is still unconfirmed; the 9 km result does not separate the two).
+  - **Next:** dry-run on 2 real Res 5 tiles with a 9 km buffer (compare against a larger buffer, e.g. 12 km, on a coastal or river tile) and measure real RAM and time.
 
 ## 5. Per-product strategy
 
@@ -123,18 +135,18 @@ One mosaic COG per product for the whole bbox (+500 m margin), written window by
 | water_mask | 194 s | about 2.5 h |
 | lst_c | about 24 s download | about 20 min |
 | AHN download (DTM + DSM) | about 80 s | about 1 h if PDOK keeps up |
-| hydrology (43 tiles) | about 1 min per 22 M px tile | about 45–60 min serial; about 15–25 min with 3–4 in parallel |
+| hydrology (43 tiles, 9 km buffer) | about 1 min per 22 M px | **(estimate)** about 64 M px per tile, about 3 min each; roughly 2-3 h serial, about 1-1.5 h with 2 in parallel. Not measured |
 | canopy, imperviousness, air, rain | seconds | minutes (imperviousness API time unknown) |
 
 These can change completely with GEE quotas, PDOK limits and VM RAM.
 
 ## 10. Implementation plan (nothing runs before the go)
 
-1. **Seam test on the Golden Tile (local)** (section 4.5).
+1. **Seam test on the Golden Tile (local)**: done (section 4.5). Result: buffer of at least 9 km.
 2. `config.py`: target area by `RUN_MODE` (sample: Golden Tile; prod: AOI bbox + margin); the `NotImplementedError` guards stay until M0 approves.
 3. AOI masking (fine: AOI + 500 m; coarse: `all_touched=True`).
 4. Windowed mosaic COG writer; canopy in row strips.
-5. Hydrology tile driver (buffer, crop to core, stitch) + seam report, using `float32` arrays (identical results on the Golden Tile, about 11% less memory).
+5. Hydrology tile driver (9 km buffer, crop to core, stitch) + seam report, using `float32` arrays (identical results on the Golden Tile, about 11% less memory).
 6. Bronze upload scripts (sample first, no re-upload of anything already published), after checking how `lake.py` routes bronze in sample mode.
 7. CLMS API client (keys from `.env`, rate limiting, backoff) after reading its documentation.
 8. `--confirm-prod` gating in `publish_m2.py`.
@@ -144,5 +156,5 @@ These can change completely with GEE quotas, PDOK limits and VM RAM.
 ## 11. Open items
 
 - **M2:** Azure vCPU quota; CLMS API key and API behaviour; seam test.
-- **M0:** confirm the corrected hydrology numbers: option A is high risk even on 128 GB; at about 20 GB per block you need about 10 blocks of 50 km core, while 3–4 blocks would be about 40–50 GiB each (estimate), or 43 Res 5 tiles at about 3.3 GiB (final list from M3); where the GEE/CLMS steps may run (PC or VM), given M0's request to upload the raw prod archive from the VM.
+- **M0:** decide the buffer: the seam test shows 3 km (and 6 km) are not enough and 9 km is the smallest proven; confirm 9 km, pending the 2-tile dry-run. Also confirm the corrected hydrology numbers: option A is high risk even on 128 GB; at about 20 GB per block you need about 10 blocks of 50 km core, while 3–4 blocks would be about 40–50 GiB each (estimate), or 43 Res 5 tiles at about 3.3 GiB (final list from M3); where the GEE/CLMS steps may run (PC or VM), given M0's request to upload the raw prod archive from the VM.
 - **M3:** `randstad_tiles.yaml` after M1's AOI PR is merged.
