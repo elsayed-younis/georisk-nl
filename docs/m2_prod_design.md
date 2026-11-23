@@ -222,3 +222,41 @@ valid 72 h).
 **Unknown / not tested:** rate limit, maximum request size, and a whole-AOI request (would return many tiles;
 expect to split the AOI into several requests and clip tile by tile). The CDSE fallback (M0, section 2 point 5) is
 not designed yet.
+
+## 13. Rev 2.4 (2026-11-23): VM, region and hydrology plan
+
+Supersedes the VM/region parts of rev 2.3 (Standard_E4ds_v4, 32 GiB, 150 GiB temp SSD,
+Germany West Central quota check).
+
+### 13.1 Decisions (M0, 2026-11-23)
+- VM: **Standard_B4s_v2** (4 vCPU / 16 GiB), region **West Europe**, subscription Azure for Students.
+- Why: E4ds_v4 returns `NotAvailableForSubscription` in West Europe; the other E-series sizes are
+  also unavailable; Germany West Central is not offered for this subscription. Only B-series v2
+  sizes are deployable (largest: B4s_v2).
+- Hydrology prod: H3 Res 5 tiles intersecting `randstad_land`, 9 km buffer, **1 worker only**, float32.
+- Between tiles: `gc.collect()` and release of all arrays (a fresh subprocess per tile is the
+  safer way to guarantee release; proposed by M2, not yet decided by M0).
+- A swap file may be added as a safety net only. The decision rests on measured RAM, not on swap.
+
+### 13.2 Dry-run (before any full run)
+- Linux, two Res 5 tiles: one inland and one coastal / large basin.
+- Measure peak RSS per tile (`resource.getrusage` or `/usr/bin/time -v`). The Windows
+  measurements in section 4 do not transfer; they must be repeated on Linux.
+- Trigger for the fallback: peak RSS near 14 GiB (of 16 GiB).
+
+### 13.3 Fallback (pre-approved by M0)
+- Split inland hydrology into smaller tiles (Res 6, or halves / quarters of a Res 5 tile),
+  keeping the same 9 km buffer so seam differences stay at zero.
+- Final output is still one mosaic COG per product, as in the contract.
+- `randstad_tiles.yaml` and M3 are not affected.
+
+### 13.4 Open points (not verified)
+- B-series is burstable: sustained CPU may exhaust credits and throttle. Measure wall time in the dry-run.
+- B-series v2 may have no local temp disk (from M2's knowledge, not checked). If so, work files
+  need a managed data disk; size and cost must be added to the plan.
+- The 8.5-9 GiB per Res 5 + 9 km tile is an estimate. Coastal / large-basin tiles may be larger.
+- Time and cost estimates (43 tiles, 2-3 h sequential) are guesses until the dry-run.
+
+### 13.5 Standing rules
+- No VM until M1 delivers the AOI PR (#1), M3 generates `randstad_tiles.yaml`, and M0 gives the go.
+- Auto-shutdown on, and Deallocate immediately after the run.
