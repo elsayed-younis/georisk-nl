@@ -16,4 +16,4 @@
 | RIVM Noise | RIVM | CC BY 4.0 |
 | KNMI | KNMI | CC BY 4.0 |
 | Luchtmeetnet | RIVM | CC BY 4.0 |
-| CBS Wijken en Buurten 2025 (PDOK WFS) | CC BY 4.0 | CBS / Kadaster |
+| CBS Wijken en Buurten 2025 (PDOK WFS) | CBS / Kadaster | CC BY 4.0 |
