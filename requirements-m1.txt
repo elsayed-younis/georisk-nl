@@ -1,0 +1,13 @@
+# M1 (Vector & Network) additions - install on top of the shared requirements.txt
+numpy>=2
+geopandas==1.1.4
+shapely
+pyarrow
+networkx
+requests
+python-dotenv
+azure-storage-blob
+duckdb
+h3
+jupyterlab
+matplotlib
