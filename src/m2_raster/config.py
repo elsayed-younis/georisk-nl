@@ -44,7 +44,7 @@ PROD_AOI_MARGIN_M = 500
 
 # LST valid range in degrees C. M0 widened it to [-10, 70] (applies in prod);
 # the Golden Tile was published with [-10, 60] and is not re-run.
-# NOTE: not wired into export_lst.py yet (that file has its own range).
+# Used by export_lst.py (LST_MIN, LST_MAX).
 LST_VALID_RANGE_C = {"sample": (-10.0, 60.0), "prod": (-10.0, 70.0)}[RUN_MODE]
 
 # ---- local folders (data/ is git-ignored) ---------------------------------
