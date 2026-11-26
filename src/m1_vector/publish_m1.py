@@ -29,6 +29,10 @@ PRODUCTS = {
     "buildings": ("silver", "vector/buildings", "buildings", "buildings.parquet", "sample"),
     "population": ("silver", "vector/population_100m", "population_100m", "population_100m.parquet", "sample"),
     "aoi": ("silver", "aoi/randstad_land", "aoi_randstad_land", "randstad_land.parquet", "prod"),
+    "services": ("silver", "vector/services", "services", "services.parquet", "sample"),
+    "green_public": ("silver", "vector/green_public", "green_public", "green_public.parquet", "sample"),
+    "road_graph_drive": ("silver", "network/road_graph", "road_graph_drive", "road_graph_drive.graphml", "sample"),
+    "hospital_drive": ("silver", "access/hospital_drive", "hospital_drive", "hospital_drive.parquet", "sample"),
 }
 LOG = DATA / "work" / "run_ids.json"
 
