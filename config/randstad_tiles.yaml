@@ -80,6 +80,6 @@ tiles_res5:
 - 851fa493fffffff
 - 851fa497fffffff
 count: 77
-source: silver/aoi/randstad_land run local:842b9035d78e
+source: silver/aoi/randstad_land run 20261121T212022536Z-0afb
 rule: res 5 hexagon intersects AOI land (area > 0)
 land_km2_total: 8850.3

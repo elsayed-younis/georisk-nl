@@ -61,8 +61,9 @@ yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records 
 
 ## Status (26 Nov 2026)
 
-Pipeline runs end-to-end on the Golden Tile; QA passes (unique/valid res 9 ids, population conserved −0.000002 %,
-tiled == monolithic over 4 res 5 tiles). **Not published yet:** 7 of 11 raster inputs (`ndvi`, `ndsm`, `flow_acc`,
-`bluespot_depth`, `canopy_fraction`, `imperviousness`, `rain_annual_mm`) are only in silver and the current silver SAS
-is rejected (AuthenticationFailed), so `qa_report.json` says `INCOMPLETE` and `publish_m3.py` refuses the table.
-With a working silver SAS (Read + List) run `fetch_inputs.py` then `build_master.py` again.
+All 19 inputs are read from published silver runs (pinned in `config/m3_inputs.yaml`, SHA-256 checked against each
+run's `_manifest.json`). QA: PASS (unique/valid res 9 ids, population conserved −0.000002 %, tiled == monolithic over
+4 res 5 tiles, no missing inputs). Published gold run ids are listed in the pull request.
+
+Edge cells: the res 9 children slightly overflow the M2 tile bbox, so a few outer cells have low
+`valid_pixel_frac_*` (min 0.14); their values come from the covered part only.

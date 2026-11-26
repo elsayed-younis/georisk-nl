@@ -10,14 +10,14 @@ vector:
   aoi:              {product: aoi/randstad_land,        run_mode: prod,   run_id: 20261121T212022536Z-0afb, file: randstad_land.parquet}
   buildings:        {product: vector/buildings,         run_mode: sample, run_id: 20261120T235825612Z-0acc, file: buildings.parquet}
   population_100m:  {product: vector/population_100m,   run_mode: sample, run_id: 20261121T134739919Z-3b7b, file: population_100m.parquet}
-  services:         {product: vector/services,          run_mode: sample, run_id: null, file: services.parquet}
-  green_public:     {product: vector/green_public,      run_mode: sample, run_id: null, file: green_public.parquet}
-  road_graph_drive: {product: network/road_graph,       run_mode: sample, run_id: null, file: road_graph_drive.graphml}
-  hospital_drive:   {product: access/hospital_drive,    run_mode: sample, run_id: null, file: hospital_drive.parquet}
+  services:         {product: vector/services,          run_mode: sample, run_id: 20261126T022159502Z-cfea, file: services.parquet}
+  green_public:     {product: vector/green_public,      run_mode: sample, run_id: 20261126T022201464Z-190f, file: green_public.parquet}
+  road_graph_drive: {product: network/road_graph,       run_mode: sample, run_id: 20261126T022218894Z-07f8, file: road_graph_drive.graphml}
+  hospital_drive:   {product: access/hospital_drive,    run_mode: sample, run_id: 20261126T022404821Z-16c6, file: hospital_drive.parquet}
 
 raster:
   ndvi:              {run_id: 20261121T150438881Z-025a}
-  lst_c:             {run_id: null}   # 20261121T150528946Z-a050 was cut at 60 C; re-built for SCHEMA v1.1 [-10, 70]
+  lst_c:             {run_id: 20261126T022416173Z-92b4}   # supersedes 20261121T150528946Z-a050 (cut at 60 C)
   water_mask:        {run_id: 20261121T150537556Z-e1d8}
   rain_annual_mm:    {run_id: 20261121T150542637Z-167d}
   rain_max_daily_mm: {run_id: 20261121T150547628Z-3f93}
