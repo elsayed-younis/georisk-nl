@@ -1,0 +1,81 @@
+"""Publish M3 gold products with lake.publish() only (ADR-016). DRY RUN unless --upload.
+
+    .venv/bin/python src/m3_fusion/publish_m3.py                        # plan all
+    .venv/bin/python src/m3_fusion/publish_m3.py --only master_table --upload
+
+No Delete permission: each product is uploaded ONCE (data/m3/work/run_ids.json remembers).
+Refuses to upload while any input in source_run_ids is still 'local:' unless --allow-local-inputs.
+"""
+import argparse
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from dotenv import load_dotenv
+
+from m3_utils import DATA, OUT, OWNER, ROOT, VERSION
+
+PRODUCTS = {   # name -> (gold product path, data file)
+    "h3_cells": ("master/h3_cells", "h3_cells.parquet"),
+    "master_table": ("master/master_table", "master_table.parquet"),
+    "building_cell_map": ("master/building_cell_map", "building_cell_map.parquet"),
+}
+LOG = DATA / "work" / "run_ids.json"
+
+
+def hide(text):
+    return re.sub(r"sig=[^&'\"\s]+", "sig=<hidden>", str(text))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", choices=sorted(PRODUCTS))
+    ap.add_argument("--upload", action="store_true")
+    ap.add_argument("--allow-local-inputs", action="store_true")
+    args = ap.parse_args()
+    load_dotenv(ROOT / ".env", override=True)
+    log = json.loads(LOG.read_text()) if LOG.exists() else []
+
+    for name in [args.only] if args.only else list(PRODUCTS):
+        product, data_name = PRODUCTS[name]
+        d = OUT / name
+        files = [d / data_name, d / "product.json", d / "qa_report.json"]
+        for f in files:
+            assert f.exists(), f"missing {f}: run the build script first"
+        meta = json.loads((d / "product.json").read_text())
+        qa = json.loads((d / "qa_report.json").read_text())
+        if qa.get("checks", {}).get("missing_inputs"):
+            raise SystemExit(f"{name}: INCOMPLETE, missing inputs {qa['checks']['missing_inputs']} - not publishable")
+        local = [k for k, v in (meta.get("source_run_ids") or {}).items() if str(v).startswith("local:")]
+        print(f"gold / samples/{product}/run_id=<new>/  local inputs: {local or 'none'}")
+        for f in files:
+            print(f"    {f.name:35} {f.stat().st_size / 1e6:8.2f} MB")
+        if any(e["requested"] == product for e in log):
+            print("    ALREADY UPLOADED -> skipped")
+            continue
+        if not args.upload:
+            continue
+        if local and not args.allow_local_inputs:
+            raise SystemExit(f"{name}: inputs {local} are not published runs; publish them first "
+                             "or pass --allow-local-inputs (recorded in product.json)")
+        import common.lake as lake
+        t = time.time()
+        try:
+            m = lake.publish("gold", product, files, owner=OWNER, extra={"product_version": VERSION},
+                             run_mode="sample")
+        except Exception as e:
+            raise SystemExit(f"UPLOAD FAILED: {type(e).__name__} {hide(e)[:400]}") from None
+        print(f"    UPLOADED {m['prefix']} ({time.time() - t:.0f} s)")
+        log.append({"requested": product, "product": m["product"], "run_id": m["run_id"], "prefix": m["prefix"]})
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        LOG.write_text(json.dumps(log, indent=2))
+    if not args.upload:
+        print("DRY RUN: nothing uploaded")
+
+
+if __name__ == "__main__":
+    main()
