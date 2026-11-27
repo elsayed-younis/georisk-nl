@@ -28,7 +28,8 @@ VERSION = "v1"
 PROCESSING_VERSION = "m2_raster_v2"
 
 S2 = "Sentinel-2 SR Harmonized (GEE COPERNICUS/S2_SR_HARMONIZED)"
-LS = "Landsat 8/9 Collection 2 Level-2 (GEE)"
+LS = ("Landsat 8/9 Collection 2 Level-2 Tier 1 (USGS), read from Microsoft Planetary Computer "
+      "STAC landsat-c2-l2 (export_lst_pc.py)")
 ERA5 = "ERA5-Land Daily Aggregated (via GEE), 2022-2025"
 AHN = "AHN DTM/DSM 0.5 m via PDOK WCS (dtm_05m / dsm_05m)"
 IMD = ("Copernicus CLMS Imperviousness Density 2024 (10 m), "
@@ -43,7 +44,7 @@ LIC_CLMS = "Free & Open (Attribution Required)"
 # name: (source_id, license, vmin, vmax, extra check kwargs)
 PRODUCTS = {
     "ndvi": (S2, LIC_FREE, -1.0, 1.0, {}),
-    "lst_c": (LS, LIC_FREE, -10.0, 60.0, {}),
+    "lst_c": (LS, LIC_FREE, -10.0, 70.0, {}),
     "water_mask": (S2 + ", SCL class 6", LIC_FREE, None, None,
                    {"dtype": "uint8", "nodata": 255, "allowed": {0, 1, 255}}),
     "rain_annual_mm": (ERA5, LIC_C3S, 0.0, None, {}),
@@ -83,7 +84,10 @@ NOTES = {
     "water_mask": ["uint8, NoData=255 (categorical exception in SCHEMA v1.1)."],
     "lst_c": [
         "Native 100 m (TIRS), delivered at 30 m.",
-        "Pixels outside [-10, 60] degC were set to NoData (not clipped); see lst_qa_notes in qa_report.json.",
+        "SCHEMA v1.1 range [-10, 70] degC; pixels outside are set to NoData (not clipped); see lst_qa_notes in qa_report.json.",
+        "Supersedes run 20261121T150528946Z-a050, which used the old [-10, 60] range and set 10 real hot-roof pixels to NoData.",
+        "Rebuilt without Google Earth Engine (export_lst_pc.py): same USGS C2 L2 Tier 1 scenes, same mask, formula and "
+        "summer median; scene count can differ slightly from the GEE catalogue.",
     ],
 }
 

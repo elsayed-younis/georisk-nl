@@ -23,7 +23,7 @@ Owner: M2 (Raster & Remote Sensing Engineer) · Contract: `docs/SCHEMA.md` §2 (
 | Product | Source | Native → delivered | Unit / range | Golden Tile result |
 |---|---|---|---|---|
 | `ndvi` | Sentinel-2 SR Harmonized | 10 m → 10 m | index, [-1, 1] | -0.48..0.92, mean 0.619, 100% valid, 214 scenes |
-| `lst_c` | Landsat 8/9 C2 L2 | 100 m → 30 m | °C, [-10, 60] | 17.6..59.8, mean 28.05, 99.998% valid, 148 scenes |
+| `lst_c` | Landsat 8/9 C2 L2 | 100 m → 30 m | °C, [-10, 70] | 17.6..61.5, mean 27.80, 100% valid, 137 scenes (rebuilt 26 Nov, see below) |
 | `water_mask` | Sentinel-2 SCL | 10 m → 10 m | uint8 {0, 1, 255} | water 2.17% |
 | `rain_annual_mm` | ERA5-Land Daily (ADR-018) | 9000 m → 9000 m | mm/year, ≥0 | 915.4..957.1, mean 940.95 |
 | `rain_max_daily_mm` | ERA5-Land Daily (ADR-018) | 9000 m → 9000 m | mm, ≥0 | 14.93..15.96, mean 15.47 |
@@ -41,7 +41,7 @@ Owner: M2 (Raster & Remote Sensing Engineer) · Contract: `docs/SCHEMA.md` §2 (
 
 **ndvi** — Sentinel-2 SR Harmonized, SCL masks classes 3, 8, 9, 10, 11, summer median 2022–2026. Download is split into 16 GEE windows (memory limit).
 
-**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL`; summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). Pixels outside the contract range [-10, 60] °C are set to **NoData, not clipped** (10 of 622,498 pixels on the Golden Tile; the maximum was 62.36 °C at RD (127275, 456825)). Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`. The location was not inspected on the ground.
+**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL`; summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). Pixels outside the contract range [-10, 70] °C (SCHEMA v1.1) are set to **NoData, not clipped**. The first run (GEE, 21 Nov) used [-10, 60] and set 10 real hot-roof pixels (max 62.36 °C) to NoData; on 26 Nov `lst_c` was rebuilt with `export_lst_pc.py` (same USGS Landsat C2 L2 Tier 1 data read from Microsoft Planetary Computer, no GEE account needed; same mask, formula and summer median; 137 scenes vs 148 in the GEE catalogue): 0 pixels out of range, max 61.48 °C. Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`. The location was not inspected on the ground.
 
 **water_mask** — water where SCL = 6 in ≥ 50% of valid summer observations.
 
