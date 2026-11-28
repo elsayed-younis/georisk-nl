@@ -7,7 +7,6 @@ Raw Overpass results stay in data/m1/bronze/osm_services/ (GeoParquet, all OSM t
 Output: data/m1/out/services/ and data/m1/out/green_public/
 Run from the repo root:  .venv/bin/python src/m1_vector/build_services.py
 """
-import datetime
 import sys
 from pathlib import Path
 
@@ -19,7 +18,7 @@ import pandas as pd
 
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
 from common.qa import qa_vector
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, golden_tile, now_iso, write_release
+from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, file_date, golden_tile, now_iso, write_release
 
 BUFFER_M = 5000
 RAW = DATA / "bronze" / "osm_services"
@@ -71,11 +70,16 @@ def fetch(name, tags, area_wgs):
     return g
 
 
+def osm_snapshot(prefix):
+    """OSM snapshot date = download date of the raw Overpass files (latest one), not the build date."""
+    return max(file_date(f) for f in RAW.glob(f"{prefix}*.parquet"))
+
+
 def osm_private(g):
     return g["access"].isin(["private", "no"]) if "access" in g.columns else pd.Series(False, index=g.index)
 
 
-def build_services(area_rd, area_wgs, snapshot):
+def build_services(area_rd, area_wgs, snapshot=None):
     parts = []
     for stype, tags in SERVICE_TAGS.items():
         g = fetch(f"service_{stype}", tags, area_wgs)
@@ -92,6 +96,7 @@ def build_services(area_rd, area_wgs, snapshot):
         }, geometry=pt.values, crs=28992))
     s = pd.concat(parts, ignore_index=True)
     s = gpd.GeoDataFrame(s, geometry="geometry", crs=28992)
+    snapshot = snapshot or osm_snapshot("service_")
     s = s[s.within(area_rd)].copy()
     # an OSM object can carry two service tags (e.g. a park that is also a school yard is rare but
     # possible): PK is service_id + type so both roles survive; record duplicates in QA
@@ -108,6 +113,30 @@ def build_services(area_rd, area_wgs, snapshot):
         "name_missing": int(out["name"].isna().sum()),
     }
     return out, stats
+
+
+def remove_overlaps(gr):
+    """Planar partition: no two rows overlap, so sum(area_m2) == dissolved green area.
+
+    Rows are ranked park > garden > recreation_ground > forest (GREEN_TAGS order), then by green_id.
+    Each row keeps only the part not covered by any higher-ranked row (original geometries), so the
+    result is independent of processing order and every square metre keeps exactly one green_id.
+    """
+    import shapely
+
+    rank = {t: i for i, t in enumerate(GREEN_TAGS)}
+    gr = gr.assign(_r=gr["green_type"].map(rank)).sort_values(["_r", "green_id"]).reset_index(drop=True)
+    geoms = gr.geometry.values
+    tree = shapely.STRtree(geoms)
+    out = []
+    for i, g in enumerate(geoms):
+        cand = [j for j in tree.query(g, predicate="intersects") if j < i]
+        if cand:
+            g = shapely.difference(g, shapely.union_all(geoms[cand]))
+        polys = [p for p in shapely.get_parts(shapely.make_valid(g)) if p.geom_type in ("Polygon", "MultiPolygon")]
+        out.append(shapely.union_all(polys) if polys else shapely.Polygon())
+    gr = gr.set_geometry(gpd.GeoSeries(out, crs=28992)).drop(columns="_r")
+    return gr
 
 
 def build_green(area_rd, area_wgs):
@@ -127,11 +156,21 @@ def build_green(area_rd, area_wgs):
     gr = gr[gr.geom_type == "Polygon"].dissolve("green_id", aggfunc="first").reset_index()
     gr["geometry"] = gr.geometry.intersection(area_rd)
     gr = gr[~gr.geometry.is_empty & gr.geom_type.isin(["Polygon", "MultiPolygon"])].copy()
+    area_before = float(gr.geometry.area.sum())
+    union_area = float(gr.geometry.union_all().area)
+    n_before = len(gr)
+    gr = remove_overlaps(gr)
+    gr = gr[~gr.geometry.is_empty & (gr.geometry.area > 0)].copy()
     gr["area_m2"] = gr.geometry.area.astype("float32")
+    assert abs(gr.geometry.area.sum() - union_area) < 1.0, "overlaps left after remove_overlaps"
     out = gr[["green_id", "green_type", "area_m2", "geometry"]].reset_index(drop=True)
     stats = {
         "rows": int(len(out)),
         "rows_before_dedup": int(n_raw),
+        "overlap_removed_km2": round((area_before - union_area) / 1e6, 4),
+        "rows_fully_covered_by_higher_rank_dropped": int(n_before - len(gr)),
+        "sum_area_km2": round(float(gr["area_m2"].sum()) / 1e6, 4),
+        "dissolved_union_km2": round(union_area / 1e6, 4),
         "by_type": out["green_type"].value_counts().to_dict(),
         "area_km2_by_type": (out.groupby("green_type")["area_m2"].sum() / 1e6).round(3).to_dict(),
         "geom_types": sorted(out.geom_type.unique().tolist()),
@@ -141,7 +180,6 @@ def build_green(area_rd, area_wgs):
 
 def main():
     tile, area_rd, area_wgs = study_area()
-    snapshot = datetime.date.today().isoformat()
     src = OSM_SOURCE.format(v=ox.__version__)
     common_notes = [
         f"area: Golden Tile (12 H3 res 6 cells) + {BUFFER_M} m buffer, so services just outside the tile count",
@@ -149,7 +187,8 @@ def main():
         "raw Overpass results with all OSM tags kept in data/m1/bronze/osm_services/",
     ]
 
-    services, s_stats = build_services(area_rd, area_wgs, snapshot)
+    services, s_stats = build_services(area_rd, area_wgs, None)
+    snapshot = osm_snapshot("service_")
     qa = qa_vector(services, "services", "service_id")
     out = OUT / "services"
     out.mkdir(parents=True, exist_ok=True)
@@ -169,6 +208,7 @@ def main():
         "checks": {k: qa[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]}, "stats": s_stats})
     print("services:", s_stats, flush=True)
 
+    snapshot = osm_snapshot("green_")
     green, g_stats = build_green(area_rd, area_wgs)
     qa = qa_vector(green, "green_public", "green_id")
     out = OUT / "green_public"
@@ -185,6 +225,9 @@ def main():
             "one row per OSM object; if an object has two green tags the first of park > garden > "
             "recreation_ground > forest is kept",
             "polygons clipped to the study area; area_m2 is the clipped area",
+            "overlaps removed (planar partition): where polygons overlap, the area goes to the highest rank "
+            "park > garden > recreation_ground > forest (then lowest green_id); sum(area_m2) equals the "
+            "dissolved green area, so area can be summed without double counting",
             "leisure=garden includes public gardens only when not tagged private; untagged private gardens "
             "may remain (OSM tagging limit)",
         ],

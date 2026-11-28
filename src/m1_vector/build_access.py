@@ -9,7 +9,6 @@ Needs: data/m1/out/population_100m and data/m1/out/services (run build_populatio
 Output: data/m1/out/road_graph_drive/ and data/m1/out/hospital_drive/
 Run from the repo root:  .venv/bin/python src/m1_vector/build_access.py
 """
-import datetime
 import json
 import sys
 from pathlib import Path
@@ -25,7 +24,7 @@ from scipy.spatial import cKDTree
 
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
 from build_services import BUFFER_M, study_area
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, now_iso, sha256, write_release
+from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, file_date, now_iso, sha256, write_release
 
 SNAP_MAX_M = 300          # SCHEMA 1.6: reachable = false if snap_dist_m > 300
 LIMIT_S = 900             # SCHEMA 1.6: within_15min = travel_time_s <= 900
@@ -44,9 +43,8 @@ def load_graph(area_wgs):
 
 def main():
     tile, area_rd, area_wgs = study_area()
-    snapshot = datetime.date.today().isoformat()
-
     G = load_graph(area_wgs)
+    snapshot = file_date(RAW / "drive_raw.graphml")      # OSM download date, not the build date
     G = ox.add_edge_speeds(G)          # speed_kph: maxspeed, else mean of the highway class
     G = ox.add_edge_travel_times(G)    # travel_time (s)
     G = ox.project_graph(G, to_crs="EPSG:28992")
