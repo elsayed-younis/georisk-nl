@@ -228,6 +228,7 @@ def main():
             "overlaps removed (planar partition): where polygons overlap, the area goes to the highest rank "
             "park > garden > recreation_ground > forest (then lowest green_id); sum(area_m2) equals the "
             "dissolved green area, so area can be summed without double counting",
+            "supersedes run 20261126T022201464Z-190f, whose polygons overlapped (5.62 km2 double counted)",
             "leisure=garden includes public gardens only when not tagged private; untagged private gardens "
             "may remain (OSM tagging limit)",
         ],
