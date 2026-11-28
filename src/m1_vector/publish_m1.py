@@ -53,6 +53,8 @@ def main():
     ap.add_argument("--only", required=True, choices=sorted(PRODUCTS))
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--confirm-prod", action="store_true")
+    ap.add_argument("--supersedes", metavar="RUN_ID",
+                    help="publish a corrected new run of an already published product; must be its last run_id")
     args = ap.parse_args()
 
     load_dotenv(ROOT / ".env", override=True)
@@ -70,9 +72,12 @@ def main():
         print(f"    {f.name:55} {f.stat().st_size / 1e6:8.2f} MB")
 
     already = [e for e in log if e["container"] == container and e["requested"] == product]
-    if already:
-        print("ALREADY UPLOADED:", already[-1]["run_id"], "-> skipped (never upload twice)")
+    if already and args.supersedes != already[-1]["run_id"]:
+        print("ALREADY UPLOADED:", already[-1]["run_id"], "-> skipped (never upload twice; "
+              "use --supersedes <that run_id> for a corrected new run)")
         return
+    if args.supersedes and not already:
+        raise SystemExit("--supersedes given but this product was never uploaded from here")
     if not args.upload:
         print("DRY RUN: nothing uploaded")
         return
@@ -84,7 +89,9 @@ def main():
     print("uploading ...", flush=True)
     t = time.time()
     try:
-        m = lake.publish(container, product, files, owner=OWNER, extra={"product_version": VERSION}, run_mode=mode)
+        m = lake.publish(container, product, files, owner=OWNER, extra={"product_version": VERSION,
+                                                                       **({"supersedes_run_id": args.supersedes} if args.supersedes else {})},
+                         run_mode=mode)
     except Exception as e:
         print("UPLOAD FAILED:", type(e).__name__, hide(e)[:400])
         raise SystemExit("stopped: do not run again before checking what happened") from None

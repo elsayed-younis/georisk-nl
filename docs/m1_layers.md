@@ -62,7 +62,7 @@ Results are written to `data/m1/out/<product>/` (ignored by Git). Run from the r
 | Product | Golden Tile result |
 |---|---|
 | services | 1,314 points: school 538, grocery 370, green_space 297, pharmacy 93, hospital 16 (678 from polygons -> representative_point) |
-| green_public | 22,779 polygons: forest 21,640 (146.9 km2), garden 811, park 288 (15.8 km2), recreation_ground 40 |
+| green_public | 21,232 non-overlapping polygons: forest 20,159 (142.2 km2), garden 753, park 284 (15.1 km2), recreation_ground 36; total 158.93 km2 = dissolved area |
 | road_graph_drive | 27,794 nodes, 65,955 edges, 7,463 km; 359 edges without maxspeed got the highway-class mean |
 | hospital_drive | 9,674 squares; reachable 9,388; snap > 300 m 278; no path 8; within 15 min 9,373; p50 349 s, p95 696 s |
 
@@ -70,6 +70,8 @@ Results are written to `data/m1/out/<product>/` (ignored by Git). Run from the r
 - `service_id` = `<osm element>/<osm id>:<service_type>` (one OSM object may carry two service types).
 - Drive times are free-flow (no congestion); the snap distance (centroid -> node) is not converted to time.
 - `leisure=garden` without `access=private` stays in green_public (OSM tagging limit).
+- **green_public has no overlaps** (planar partition, 28 Nov): OSM polygons overlap (parks inside woods, woods drawn twice), which double counted 5.62 km2 (3.4 %). Overlapping area now goes to the highest rank park > garden > recreation_ground > forest (then lowest `green_id`); 1,547 rows fully covered by a higher-ranked polygon were dropped. `sum(area_m2)` = dissolved union = 158.93 km2.
+- `snapshot_date` / `retrieval_date` = download date of the raw Overpass files, not the build date.
 
 ## Not delivered yet
 
