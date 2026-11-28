@@ -171,6 +171,7 @@ def hospital_distance(cells, svc, G):
 
 
 def green_per_capita(cells, green, pop_total, universe):
+    # dissolve first: area is measured on the union, so overlapping polygons are never counted twice
     gu = green.geometry.union_all()
     geom = cells.set_index("h3_id").geometry
     from m3_utils import cells_gdf
@@ -296,6 +297,8 @@ def main():
         "nulls_per_value_column": nulls, "missing_reasons": reasons,
         "describe": mono[ORDER[4:]].describe().round(4).to_dict(),
         "building_cell_map_rows": len(bmap),
+        "green_public_sum_area_km2": round(float(inp["green"].geometry.area.sum()) / 1e6, 4),
+        "green_public_dissolved_km2": round(float(inp["green"].geometry.union_all().area) / 1e6, 4),
     }
 
     out = OUT / "master_table"

@@ -7,7 +7,7 @@ Owner: M3 · Contract: `docs/SCHEMA.md` §3 (v1.1) · Code: `src/m3_fusion/` · 
 | Product | What | Rows (Golden Tile) |
 |---|---|---|
 | `config/golden_tile_cells.json` | 12 res 6 cells, 4 res 5 processing tiles, 4116 res 9 cells | — |
-| `config/randstad_tiles.yaml` | res 5 tiles intersecting `randstad_land` (prod processing units) | 77 tiles |
+| `config/randstad_tiles.yaml` | res 5 parents of every res 9 cell overlapping `randstad_land` (prod processing units) | 76 tiles, 102,982 res 9 cells |
 | `gold/master/h3_cells` | `h3_id`, `resolution`, `area_m2`, `coverage_fraction`, geometry (EPSG:28992) | 4116 |
 | `gold/master/master_table` | one row per res 9 cell, SCHEMA 3.1 columns + `valid_pixel_frac_*`, `n_contrib_*`, `missing_reason_*`, `source_run_ids` | 4116 |
 | `gold/master/building_cell_map` | `identificatie` → `h3_id` (centroid rule) | see qa_report |
@@ -45,6 +45,19 @@ yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records 
 `valid_pixel_frac_<x>` = valid covered area / cell area (minus masked area); NoData and "outside raster" both lower it.
 `missing_reason_<x>` is filled only where the value is NULL (`no_valid_pixels`, `all_source_squares_suppressed`,
 `no_population`, `ring_outside_golden_tile`, ...). Every rule is also stored in `product.json → aggregation_method`.
+
+## Processing tiles (H3 hierarchy, not geometry)
+
+H3 is not geometrically nested: a res 9 cell can fall outside the hexagon of its own res 5 parent. The first
+`randstad_tiles.yaml` (77 tiles, chosen by "res 5 hexagon intersects land") missed 1 tile whose children touch land
+and kept 2 tiles without any child on land. Tiles are now the `h3.cell_to_parent(res 5)` of all res 9 cells that
+overlap the AOI, so tile-by-tile processing covers every master-table cell exactly once (`tests/test_m3_tiles.py`).
+
+## Green area
+
+`green_m2_per_capita` dissolves `green_public` (`union_all`) before measuring area, so overlapping polygons are never
+counted twice. Since 28 Nov M1 also delivers `green_public` as non-overlapping polygons (sum of `area_m2` = dissolved
+area = 158.93 km²); `qa_report.json` records both numbers.
 
 ## QA (`qa_report.json`)
 

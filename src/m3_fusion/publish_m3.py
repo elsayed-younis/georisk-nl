@@ -36,6 +36,8 @@ def main():
     ap.add_argument("--only", choices=sorted(PRODUCTS))
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--allow-local-inputs", action="store_true")
+    ap.add_argument("--supersede", action="store_true",
+                    help="publish a corrected new run of products already published (new run_id; old one is recorded)")
     args = ap.parse_args()
     load_dotenv(ROOT / ".env", override=True)
     log = json.loads(LOG.read_text()) if LOG.exists() else []
@@ -54,8 +56,9 @@ def main():
         print(f"gold / samples/{product}/run_id=<new>/  local inputs: {local or 'none'}")
         for f in files:
             print(f"    {f.name:35} {f.stat().st_size / 1e6:8.2f} MB")
-        if any(e["requested"] == product for e in log):
-            print("    ALREADY UPLOADED -> skipped")
+        prev = [e for e in log if e["requested"] == product]
+        if prev and not args.supersede:
+            print("    ALREADY UPLOADED", prev[-1]["run_id"], "-> skipped (use --supersede for a corrected run)")
             continue
         if not args.upload:
             continue
@@ -65,7 +68,8 @@ def main():
         import common.lake as lake
         t = time.time()
         try:
-            m = lake.publish("gold", product, files, owner=OWNER, extra={"product_version": VERSION},
+            m = lake.publish("gold", product, files, owner=OWNER, extra={"product_version": VERSION,
+                                    **({"supersedes_run_id": prev[-1]["run_id"]} if prev else {})},
                              run_mode="sample")
         except Exception as e:
             raise SystemExit(f"UPLOAD FAILED: {type(e).__name__} {hide(e)[:400]}") from None

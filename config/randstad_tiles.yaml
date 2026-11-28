@@ -12,7 +12,6 @@ tiles_res5:
 - 85196837fffffff
 - 85196883fffffff
 - 85196887fffffff
-- 8519688bfffffff
 - 8519688ffffffff
 - 85196893fffffff
 - 851968a3fffffff
@@ -55,6 +54,7 @@ tiles_res5:
 - 851969d7fffffff
 - 851969dbfffffff
 - 85196b07fffffff
+- 85196b0ffffffff
 - 85196b17fffffff
 - 85196b33fffffff
 - 85196b37fffffff
@@ -70,7 +70,6 @@ tiles_res5:
 - 85196bb7fffffff
 - 85196bbbfffffff
 - 85196d2bfffffff
-- 85196d4bfffffff
 - 85196d63fffffff
 - 85196d67fffffff
 - 85196d6bfffffff
@@ -79,7 +78,10 @@ tiles_res5:
 - 85196d77fffffff
 - 851fa493fffffff
 - 851fa497fffffff
-count: 77
+count: 76
+res9_cells_overlapping_aoi: 102982
+res9_cells_per_tile_min_max:
+- 1
+- 2401
 source: silver/aoi/randstad_land run 20261121T212022536Z-0afb
-rule: res 5 hexagon intersects AOI land (area > 0)
-land_km2_total: 8850.3
+rule: res 5 parents (h3.cell_to_parent) of all res 9 cells overlapping AOI land (contain=overlap)
