@@ -1,0 +1,83 @@
+"""M3 step 1: config/golden_tile_cells.json and gold/master/h3_cells (SCHEMA 3.2) for the Golden Tile.
+
+Cells: the res 9 children of the 12 Golden Tile res 6 cells (common.tiles.golden_cells, 12 x 343 = 4116).
+area_m2: geometric area of the hexagon in EPSG:28992.
+coverage_fraction: share of the hexagon inside silver/aoi/randstad_land (land only, ADR-017).
+
+Run from the repo root:  .venv/bin/python src/m3_fusion/build_cells.py
+"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import geopandas as gpd
+import h3
+import numpy as np
+
+from m3_utils import (OUT, OWNER, PROCESSING_VERSION, RES, ROOT, TILE_RES, VERSION, cells_gdf,
+                      golden_cells_res9, now_iso, source_run_ids, vector_path, write_release)
+
+
+def build_h3_cells(cells, aoi):
+    g = cells_gdf(cells)
+    g["resolution"] = np.int8(RES)
+    g["area_m2"] = g.geometry.area.astype("float64")
+    land = aoi.geometry.union_all()
+    g["coverage_fraction"] = (g.geometry.intersection(land).area / g["area_m2"]).clip(0, 1).astype("float32")
+    return g[["h3_id", "resolution", "area_m2", "coverage_fraction", "geometry"]]
+
+
+def main():
+    parents, cells = golden_cells_res9()
+    tiles = sorted({h3.cell_to_parent(c, TILE_RES) for c in cells})
+    cfg = {
+        "name": "utrecht_golden_tile",
+        "source": "common.tiles.golden_cells() -> h3.cell_to_children(res 9)",
+        "res6_cells": parents,
+        "res9_count": len(cells),
+        "res5_processing_tiles": tiles,
+        "res9_cells": cells,
+    }
+    (ROOT / "config" / "golden_tile_cells.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    aoi = gpd.read_parquet(vector_path("aoi"))
+    g = build_h3_cells(cells, aoi)
+    assert g["h3_id"].is_unique and all(h3.is_valid_cell(c) and h3.get_resolution(c) == RES for c in g["h3_id"])
+    out = OUT / "h3_cells"
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / "h3_cells.parquet"
+    g.to_parquet(f)
+    union_area = g.geometry.union_all().area
+    stats = {
+        "rows": len(g), "res6_parents": len(parents), "res5_tiles": len(tiles),
+        "area_km2_sum": round(g["area_m2"].sum() / 1e6, 3),
+        "area_km2_union": round(union_area / 1e6, 3),
+        "cell_area_m2_min_max": [round(g["area_m2"].min(), 1), round(g["area_m2"].max(), 1)],
+        "coverage_fraction_eq_1": int((g["coverage_fraction"] >= 0.9999).sum()),
+        "coverage_fraction_eq_0": int((g["coverage_fraction"] <= 0.0001).sum()),
+        "coverage_fraction_mean": round(float(g["coverage_fraction"].mean()), 4),
+    }
+    assert abs(stats["area_km2_sum"] - stats["area_km2_union"]) < 0.01, "cells overlap"
+    write_release(out, f, {
+        "dataset_id": "gold/master/h3_cells", "owner_module": OWNER,
+        "source_id": "H3 v4 res 9 children of the Golden Tile res 6 cells; coverage from silver/aoi/randstad_land",
+        "crs": "EPSG:28992", "temporal_reference": "n/a (grid)", "retrieval_date": now_iso()[:10],
+        "version": VERSION, "processing_version": PROCESSING_VERSION, "license": "CC BY 4.0 (AOI: PDOK/CBS)",
+        "source_run_ids": {"aoi": source_run_ids().get("aoi")},
+        "notes": [
+            "Golden Tile sample: 12 res 6 cells x 343 res 9 children = 4116 cells",
+            "res 9 children approximate the res 6 hexagon (H3 is not exactly nested); the M1/M2 tile is the "
+            "union of the res 6 hexagons, so a thin band of children may fall slightly outside it",
+            "area_m2 = hexagon area in EPSG:28992 (geometric, not h3.cell_area)",
+            "coverage_fraction = share of the hexagon inside randstad_land (land only, large inland water removed)",
+        ],
+    }, {"dataset_id": "gold/master/h3_cells", "generated_at": now_iso(), "run_mode": "sample",
+        "checks": {"status": "PASS", "h3_valid_res9": "PASS", "unique_id": "PASS", "no_overlap": "PASS",
+                   "crs": "EPSG:28992"}, "stats": stats})
+    print(stats)
+
+
+if __name__ == "__main__":
+    main()

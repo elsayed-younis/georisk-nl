@@ -3,7 +3,7 @@
 Delivered on a 30 m grid (TIRS measures at 100 m), EPSG:28992.
 Summer (Jun-Aug) median of 2022-2026. LST = ST_B10 * 0.00341802 + 149.0 - 273.15.
 Cloud mask from QA_PIXEL: bit 3 (cloud) and bit 4 (cloud shadow), plus bit 0 (fill).
-Pixels outside the SCHEMA plausible range [-10, 60] C are set to NoData and counted
+Pixels outside the SCHEMA plausible range [-10, 70] C (SCHEMA v1.1) are set to NoData and counted
 (data/m2/work/lst_qa_notes.json + sidecar). They are NOT clipped.
 RUN_MODE=sample -> Golden Tile only. Raw GEE tiles stay untouched in bronze.
 """
@@ -23,7 +23,7 @@ from raster_utils import check_raster, write_cog, write_sidecar
 
 RES = 30
 START, END = "2022-01-01", "2027-01-01"  # filtered to Jun-Aug below
-LST_MIN, LST_MAX = -10.0, 60.0           # SCHEMA.md section 2.1
+LST_MIN, LST_MAX = -10.0, 70.0           # SCHEMA.md v1.1 section 2.1 (widened from 60)
 
 
 def mask_clouds(img):
