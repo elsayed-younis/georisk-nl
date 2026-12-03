@@ -1,0 +1,34 @@
+{
+  "stage": "sample",
+  "name": "utrecht_golden_tile",
+  "approved_by": "M0",
+  "approved_on": "2026-12-03",
+  "products": {
+    "h3_cells": {
+      "container": "gold",
+      "prefix": "samples/master/h3_cells/run_id=20261128T112439064Z-527a/",
+      "run_id": "20261128T112439064Z-527a",
+      "file": "h3_cells.parquet"
+    },
+    "master_table": {
+      "container": "gold",
+      "prefix": "samples/master/master_table/run_id=20261128T113713728Z-0464/",
+      "run_id": "20261128T113713728Z-0464",
+      "file": "master_table.parquet"
+    },
+    "building_cell_map": {
+      "container": "gold",
+      "prefix": "samples/master/building_cell_map/run_id=20261128T112442935Z-b034/",
+      "run_id": "20261128T112442935Z-b034",
+      "file": "building_cell_map.parquet"
+    },
+    "final_livability_table": {
+      "container": "gold",
+      "prefix": "samples/risk/final_livability_table/run_id=20261203T014002785Z-ed24/",
+      "run_id": "20261203T014002785Z-ed24",
+      "model_version": "cad694784ec4468b",
+      "supersedes_run_id": "20261203T012534243Z-08ba",
+      "file": "final_livability_table.parquet"
+    }
+  }
+}
