@@ -112,6 +112,38 @@ def refresh_imperviousness_sidecar(tif):
     )
 
 
+# Products whose prod provenance is not settled yet: upload refused even with --confirm-prod.
+PROD_BLOCKED = {
+    "imperviousness": "source_id/notes still describe the Golden Tile manual download (prod must use CLMS API)",
+    "lst_c": "prod LST source (GEE vs Planetary Computer) is waiting for M0",
+}
+
+
+def check_upload_gate(args, run_mode):
+    """Raise SystemExit for any flag combination that must not reach the lake."""
+    if args.prod:
+        if not args.src_root:
+            raise SystemExit("--prod needs --src-root")
+    elif args.src_root:
+        raise SystemExit("--src-root only works with --prod")
+    if args.confirm_prod and not (args.prod and args.upload):
+        raise SystemExit("--confirm-prod only works with --prod --upload")
+    if not args.upload:
+        return
+    if not args.prod:
+        if run_mode != "sample":
+            raise SystemExit("upload refused: RUN_MODE is not 'sample' (use --prod for prod products)")
+        return
+    if not args.confirm_prod:
+        raise SystemExit("prod upload refused: add --confirm-prod (only after M0's go)")
+    if run_mode != "prod":
+        raise SystemExit("prod upload refused: RUN_MODE must be 'prod'")
+    if not args.only:
+        raise SystemExit("prod upload refused: one product at a time (--only <name>)")
+    if args.only in PROD_BLOCKED:
+        raise SystemExit(f"prod upload refused for {args.only}: {PROD_BLOCKED[args.only]}")
+
+
 def build(name, src_root=None, prod=False):
     src_id, lic, vmin, vmax, kw = PRODUCTS[name]
     folder = SILVER / name
@@ -123,7 +155,7 @@ def build(name, src_root=None, prod=False):
     side = folder / f"{name}.json"
     if not tif.exists():
         raise SystemExit(f"{name}: missing {tif.name} in {folder}")
-    if name == "imperviousness":
+    if name == "imperviousness" and not prod:
         side = refresh_imperviousness_sidecar(tif)
     if not side.exists():
         raise SystemExit(f"{name}: missing sidecar {side.name} in {folder}")
@@ -209,7 +241,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--only", default=None)
-    ap.add_argument("--prod", action="store_true", help="prod products: dry run only until M0 go")
+    ap.add_argument("--prod", action="store_true", help="prod products (dry run unless --upload --confirm-prod)")
+    ap.add_argument("--confirm-prod", action="store_true", help="only after M0 go")
     ap.add_argument("--src-root", default=None,
                     help="folder with the prod products (<root>/<name>/<name>.tif or <root>/<name>.tif)")
     args = ap.parse_args()
@@ -218,16 +251,7 @@ def main():
     for n in names:
         if n not in PRODUCTS:
             raise SystemExit(f"unknown product {n}")
-    if args.prod:
-        if not args.src_root:
-            raise SystemExit("--prod needs --src-root")
-        if args.upload:
-            raise SystemExit("prod upload is not enabled in this script yet "
-                             "(needs M0 go and a check of lake.publish run_mode)")
-    elif args.src_root:
-        raise SystemExit("--src-root only works with --prod")
-    if args.upload and RUN_MODE != "sample":
-        raise SystemExit("upload refused: RUN_MODE is not 'sample' (prod needs M0 approval)")
+    check_upload_gate(args, RUN_MODE)
 
     sys.path.insert(0, str(ROOT / "src"))
     print(f"RUN_MODE={RUN_MODE}  mode={'UPLOAD' if args.upload else 'DRY RUN'}\n")
@@ -251,7 +275,7 @@ def main():
         marker.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(f"   published -> {manifest['prefix']}  (run_id={manifest['run_id']})")
 
-    print("\ndone." if args.upload else "\ndry run done. JSONs in data/m2/work/publish/<name>/")
+    print("\ndone." if args.upload else f"\ndry run done. JSONs in data/m2/work/{'publish_prod' if args.prod else 'publish'}/<name>/")
 
 
 if __name__ == "__main__":
