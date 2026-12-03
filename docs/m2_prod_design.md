@@ -260,3 +260,64 @@ Germany West Central quota check).
 ### 13.5 Standing rules
 - No VM until M1 delivers the AOI PR (#1), M3 generates `randstad_tiles.yaml`, and M0 gives the go.
 - Auto-shutdown on, and Deallocate immediately after the run.
+
+## 14. Rev 2.5 (2026-12-04): tiles, VM, hydrology driver
+
+Supersedes every "43 tiles" figure, the E4ds_v4 decision in 2.2 and the tile/RAM table in the
+hydrology section. Everything not listed here stays as in rev 2.4.
+
+### 14.1 Tiles
+- **76 H3 res 5 tiles** from M3's `config/randstad_tiles.yaml` (rule: every res 5 parent of a res 9
+  cell that intersects the AOI; 102,982 res 9 cells). The old 43 (centre inside the AOI) is obsolete.
+- AOI (M1): `silver/aoi/randstad_land` run `20261121T212022536Z-0afb`, 8,850.3 km2.
+  Prod bbox (+500 m, snapped to 30 m) = (46230, 407370, 198150, 581520) = 151.9 x 174.2 km,
+  1,058 M px at 5 m.
+
+### 14.2 Hydrology tile plan (`src/m2_raster/hydro_tiles_plan.py`, geometry only, run on M2's laptop)
+- 9 km buffer. Window size (min / median / max): 13.0 / 49.4 / 50.4 M px.
+  Total 3,468 M px (3.3x the AOI because of the buffer). Hexagon area about 208-216 km2.
+- **RAM estimate** (143 B/px, float32; extrapolated from a Windows measurement on the Golden Tile):
+  1.7 / 6.6 / 6.7 GiB. No tile above the 14 GiB limit (of 16 GiB). **This is an estimate, not a
+  measurement.** It must be measured on Linux in the dry-run. Coastal tiles (sea = NoData, outside AHN
+  coverage) have not been tried with pysheds.
+- Plan output: `data/m2/work/hydro_tiles_plan.json`.
+- Time: about 2.5-4 h sequential for 76 tiles. **Guess**, not measured.
+
+### 14.3 VM (M0 decision, replaces E4ds_v4)
+- `Standard_B4s_v2` (4 vCPU / 16 GiB), West Europe, **one worker**, float32.
+  E4ds_v4 and E4as_v4 are `NotAvailableForSubscription`; Germany West Central is not available.
+  Auto-shutdown and Deallocate are mandatory.
+- Risks not checked: B-series is burstable (may throttle when credits run out); it probably has no
+  local temp disk (not confirmed), so work files may need a managed data disk (size and cost not computed).
+- **The go signal from M0 is still pending.** No VM and no prod upload until it arrives.
+- Pre-approved fallback (M0): if the measured peak RSS gets close to 14 GiB, split inland tiles into
+  smaller ones (res 6, or halves/quarters of a res 5 tile) with the same buffer and one output COG per
+  product. `randstad_tiles.yaml` and M3 are not affected.
+
+### 14.4 Code status
+- `hydro_core.py`: one tile (clip window from the DTM mosaic, pysheds fill_pits, fill_depressions,
+  resolve_flats, D8, 1 ha filter, core clip, write outputs, `_done.json` last). 3 tests passed on
+  synthetic DTM only.
+- `hydro_tiles.py` (commit 61be506): driver. One subprocess per tile, resume via `_done.json`,
+  per-tile time and peak RSS in `driver_log.jsonl` (peak RSS only on Linux), then stitch of valid core
+  pixels into one COG per product (`flow_acc`, `bluespot_depth`). 4 tests passed on synthetic tiles.
+  **Not run on real AHN data. The real subprocess call to `hydro_core.py` has not been exercised.**
+- Seam test: a 9 km buffer gives pixel-identical results (3 and 6 km are not enough). Limits: one cut
+  in a flat tile; coast and large basins may need more.
+
+### 14.5 LST
+- Valid range **[-10, 70]** in sample and prod (`config.LST_VALID_RANGE_C`).
+- The current `lst_c` sample (run `20261126T022416173Z-92b4`) was rebuilt by M3 with
+  `export_lst_pc.py` (Microsoft Planetary Computer, 137 scenes vs 148 in GEE, reason not explained).
+  It is sample-only (prod raises `NotImplementedError`) and breaks the "compute in GEE" rule.
+  **Open question to M0: GEE or Planetary Computer for prod LST. No answer yet.**
+
+### 14.6 Still open (M2, in order)
+1. Prod DTM mosaic source (PDOK WCS windows over the whole bbox, about 1,058 M px, about 4 GB float32). Not tried.
+2. Windowed mosaic writer and canopy_fraction in strips (design step 4).
+3. `--confirm-prod` in `publish_m2.py` and prod bronze upload (`bronze/m2_<source>`, no `samples/`).
+4. Dry-run on two res 5 tiles (one inland, one coastal) on Linux with measured RAM.
+5. CLMS prod: number of tiles in EPSG:3035, request splitting, backoff, no re-download, CDSE fallback design.
+6. M3's `config/m3_inputs.yaml` prod section waits for all 12 rasters (`run_id: null`). In prod there
+   is no local fallback: each product must be published under `silver/rasters/<product>/run_id=<id>/`
+   without `samples/`, otherwise M3 refuses to run.
