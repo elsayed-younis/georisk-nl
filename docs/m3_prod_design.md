@@ -24,7 +24,7 @@ The aggregation rules do not change. Prod changes only *which cells* are process
 | Where | Assumption | Prod change |
 |---|---|---|
 | `build_cells.py` | cells = `golden_cells_res9()` (hard-coded) | **done (step 1):** `m3_utils.universe()` by `RUN_MODE`: Golden Tile, or `aoi_cells(randstad_land)` checked against `randstad_tiles.yaml` |
-| `zonal.read()` | loads a whole raster into memory | **windowed read** per tile (tile bbox + 1 pixel margin). The `ndsm` / `flow_acc` / `bluespot` mosaics are ~1,058 M px at 5 m, ~4.2 GB uncompressed each (M2 §6), so they can't be loaded whole |
+| `zonal.read()` | loads a whole raster into memory | **done (step 2):** `read(path, bounds=...)` reads the pixel window (tile bbox + 1 pixel margin). The `ndsm` / `flow_acc` / `bluespot` mosaics are ~1,058 M px at 5 m, ~4.2 GB uncompressed each (M2 §6), so they can't be loaded whole |
 | `load_inputs()` | loads every vector whole | buildings, population and green read **per tile** through a spatial index (bbox of tile cells + buffer); the road graph is loaded once |
 | `hospital_distance()` | Dijkstra inside `compute()` (per tile) | **one global** multi-source Dijkstra (node → metres), then a lookup per tile. The result is the same and it runs once instead of 76 times |
 | `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | pass 1 computes `pop_total` for **all** cells first; pass 2 reads neighbours from it. Edge rule: see decision D1 |
@@ -121,7 +121,7 @@ Everything up to step 5 can be built and tested **now on the Golden Tile sample 
 | Step | Work | Done when |
 |---|---|---|
 | 1 | `RUN_MODE` in `m3_utils`; cell universe (golden / randstad); `m3_inputs.yaml` `prod:` section; mode-aware fetch prefix; `build_master` / `publish_m3` refuse prod until steps 3 / 5 | **done**: `tests/test_m3_mode.py`; sample `h3_cells` byte-identical to `dev` on a synthetic AOI |
-| 2 | Windowed raster reads in `zonal.py` + window-snapping test | `test_m3_zonal.py` + the new test pass |
+| 2 | Windowed raster reads in `zonal.py` + window-snapping test | **done**: `zonal.read(path, bounds=...)`; `tests/test_m3_window.py` (same stats as the whole raster in all 3 modes, with the building mask, coarse pixels, raster edges) |
 | 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | Driver regression (§4) passes on the Golden Tile |
 | 4 | Prod QA (§4) and mode-driven `notes` | `qa_report.json` has every §4 check |
 | 5 | `RUN_MODE=prod publish_m3.py --confirm-prod` (dry run only) | the dry run prints `gold/master/...`, refuses without the flag |
