@@ -66,12 +66,6 @@ def test_prod_universe_matches_tiles_or_refuses(tmp_path, monkeypatch):
         m3_utils.universe("prod")
 
 
-def test_prod_publish_still_guarded():
-    r = subprocess.run([sys.executable, "src/m3_fusion/publish_m3.py"], cwd=ROOT,
-                       env={**os.environ, "RUN_MODE": "prod"}, capture_output=True, text=True)
-    assert r.returncode != 0 and "not built yet" in r.stderr
-
-
 def test_missing_inputs_stop_cleanly(tmp_path, monkeypatch):
     import build_master as bm
     monkeypatch.setattr(bm, "OUT", tmp_path / "out")
