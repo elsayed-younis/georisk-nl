@@ -1,0 +1,20 @@
+# ═══════════════════════════════════════════════════════════
+# M4 inputs: the published gold master_table run read by src/m4_risk
+# ═══════════════════════════════════════════════════════════
+# RUN_MODE (shell, then .env; default sample) picks the block.
+#   sample: gold/samples/master/master_table/run_id=<id>/   (Golden Tile)
+#   prod:   gold/master/master_table/run_id=<id>/           (full Randstad)
+# fetch_master.py downloads the run into data/m4[/prod]/in/master_table/ and checks every file against the run's
+# _manifest.json (SHA-256). run_id: null = not published yet -> fetch_master.py stops (no local fallback).
+
+sample:
+  master_table:
+    product: master/master_table
+    run_id: 20261128T113713728Z-0464     # M3 PR #14, 4116 res 9 cells
+    file: master_table.parquet
+
+prod:
+  master_table:
+    product: master/master_table
+    run_id: null                         # set when M3 publishes the Randstad master table (M3 prod design, PR #17)
+    file: master_table.parquet
