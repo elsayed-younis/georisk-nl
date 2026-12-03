@@ -110,7 +110,7 @@ and ~20 GB free disk; fall back to M2's VM if pass 2 does not fit. See decision 
 | Needed | Owner | Status (3 Dec 2026) |
 |---|---|---|
 | Prod `silver/vector/{buildings,population_100m,services,green_public}`, `silver/network/road_graph` (drive), `silver/access/hospital_drive` for the whole AOI | M1 | **not started**: M1's build scripts are sample-only; no reply on #16 since 28 Nov |
-| 11 prod raster mosaics in `silver/rasters/<name>/` (one COG per product, fine masked to AOI + 500 m, coarse `all_touched`) | M2 | **design only** (`feature/m2-prod`, 23 Nov, not merged); VM size waiting for M0 |
+| prod raster mosaics in `silver/rasters/<name>/` (one COG per product, fine masked to AOI + 500 m, coarse `all_touched`): all 12 per the charter; M3 aggregates **10** (`ndvi`, `lst_c`, `ndsm`, `flow_acc`, `bluespot_depth`, `canopy_fraction`, `imperviousness`, `air_no2`, `air_pm25`, `rain_annual_mm` → 11 columns, `bluespot_depth` gives max and mean) | M2 | **design only** (`feature/m2-prod`, 23 Nov, not merged); VM size waiting for M0 |
 | Prod go | M0 | after M4/M5 validate the Golden Tile |
 | `silver/aoi/randstad_land` | M1 | **done** (prod run `20261121T212022536Z-0afb`) |
 
