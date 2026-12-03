@@ -23,7 +23,7 @@ import rasterio.features
 from scipy.spatial import cKDTree
 
 import zonal
-from m3_utils import (OUT, OWNER, PROCESSING_VERSION, RES, TILE_RES, VERSION, now_iso, raster_path,
+from m3_utils import (OUT, OWNER, PROCESSING_VERSION, RES, RUN_MODE, TILE_RES, VERSION, now_iso, raster_path,
                       source_run_ids, vector_path, write_release)
 
 SNAP_MAX_M = 300           # hospital -> node snap, same rule as silver/access/hospital_drive (SCHEMA 1.6)
@@ -255,6 +255,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-tiled-check", action="store_true")
     args = ap.parse_args()
+    if RUN_MODE != "sample":
+        # whole-file raster reads and per-tile Dijkstra do not scale to the Randstad (docs/m3_prod_design.md §2)
+        raise SystemExit("build_master.py: RUN_MODE=prod needs the tile driver (prod design step 3), not built yet")
     t0 = time.time()
     inp = load_inputs()
     cells = inp["cells"]

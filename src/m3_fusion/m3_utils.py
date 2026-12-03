@@ -1,7 +1,15 @@
-"""Shared helpers for M3 (H3 fusion): paths, inputs, Golden Tile cells, release files."""
+"""Shared helpers for M3 (H3 fusion): run mode, paths, inputs, cell universe, release files.
+
+RUN_MODE (environment variable, as in M1/M2) chooses the stage:
+  sample  Golden Tile (default): 4116 res 9 cells, inputs from silver/samples, outputs to gold/samples
+  prod    full Randstad: res 9 cells overlapping silver/aoi/randstad_land (config/randstad_tiles.yaml),
+          inputs from silver prod runs, outputs to gold/ (docs/m3_prod_design.md)
+Sample paths are unchanged; prod keeps its own data folder (data/m3/prod) so the two never mix.
+"""
 import datetime
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +19,14 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-DATA = ROOT / "data" / "m3"
+MODES = ("sample", "prod")
+RUN_MODE = os.getenv("RUN_MODE", "sample").strip().lower()
+if RUN_MODE not in MODES:
+    raise RuntimeError(f"RUN_MODE must be one of {MODES}, got {RUN_MODE!r}")
+
+DATA = ROOT / "data" / "m3"          # sample: unchanged
+if RUN_MODE == "prod":
+    DATA = DATA / "prod"
 IN = DATA / "in"            # inputs fetched from the lake (or copied from local builds)
 OUT = DATA / "out"          # release folders
 OWNER, VERSION, PROCESSING_VERSION = "M3", "v1", "m3_fusion_v1"
@@ -32,8 +47,10 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def inputs_cfg():
-    return yaml.safe_load((ROOT / "config" / "m3_inputs.yaml").read_text(encoding="utf-8"))
+def inputs_cfg(mode=None):
+    """Input pins for the run mode: top-level vector/raster = sample (Golden Tile), `prod:` = full Randstad."""
+    cfg = yaml.safe_load((ROOT / "config" / "m3_inputs.yaml").read_text(encoding="utf-8"))
+    return cfg["prod"] if (mode or RUN_MODE) == "prod" else {k: cfg[k] for k in ("vector", "raster")}
 
 
 def vector_path(name):
@@ -53,6 +70,42 @@ def source_run_ids():
             if marker.exists():
                 out[name] = json.loads(marker.read_text())["run_id"]
     return out
+
+
+def aoi_cells(aoi):
+    """Every res 9 cell that overlaps the AOI land polygon (h3 contain="overlap")."""
+    import h3
+
+    land = aoi.to_crs(4326).geometry.union_all()
+    shape = h3.geo_to_h3shape(land.__geo_interface__)
+    return set(h3.h3shape_to_cells_experimental(shape, RES, contain="overlap"))
+
+
+def randstad_tiles_cfg():
+    return yaml.safe_load((ROOT / "config" / "randstad_tiles.yaml").read_text(encoding="utf-8"))
+
+
+def universe(mode=None):
+    """Cells of the master table for the run mode -> (description dict, sorted res 9 cells).
+
+    sample: res 9 children of the 12 Golden Tile res 6 cells (4116).
+    prod:   res 9 cells overlapping silver/aoi/randstad_land; must match config/randstad_tiles.yaml
+            (same rule as generate_tiles.py), otherwise the AOI run changed and the tiles must be regenerated.
+    """
+    import h3
+
+    if (mode or RUN_MODE) == "sample":
+        parents, cells = golden_cells_res9()
+        return {"name": "utrecht_golden_tile", "res6_cells": parents}, cells
+    import geopandas as gpd
+
+    cells = sorted(aoi_cells(gpd.read_parquet(vector_path("aoi"))))
+    cfg = randstad_tiles_cfg()
+    tiles = sorted({h3.cell_to_parent(c, TILE_RES) for c in cells})
+    if tiles != cfg["tiles_res5"] or len(cells) != cfg["res9_cells_overlapping_aoi"]:
+        raise RuntimeError(f"AOI cells ({len(cells)} cells, {len(tiles)} tiles) do not match "
+                           "config/randstad_tiles.yaml: re-run generate_tiles.py")
+    return {"name": "randstad", "aoi_run_id": source_run_ids().get("aoi")}, cells
 
 
 def golden_cells_res9():

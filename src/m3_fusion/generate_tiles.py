@@ -22,13 +22,7 @@ import geopandas as gpd
 import h3
 import yaml
 
-from m3_utils import RES, ROOT, TILE_RES, source_run_ids, vector_path
-
-
-def aoi_cells(aoi):
-    land = aoi.to_crs(4326).geometry.union_all()
-    shape = h3.geo_to_h3shape(land.__geo_interface__)
-    return set(h3.h3shape_to_cells_experimental(shape, RES, contain="overlap"))
+from m3_utils import ROOT, TILE_RES, aoi_cells, source_run_ids, vector_path
 
 
 def tiles_for(cells):

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dotenv import load_dotenv
 
-from m3_utils import DATA, OUT, OWNER, ROOT, VERSION
+from m3_utils import DATA, OUT, OWNER, ROOT, RUN_MODE, VERSION
 
 PRODUCTS = {   # name -> (gold product path, data file)
     "h3_cells": ("master/h3_cells", "h3_cells.parquet"),
@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--supersede", action="store_true",
                     help="publish a corrected new run of products already published (new run_id; old one is recorded)")
     args = ap.parse_args()
+    if RUN_MODE != "sample":
+        raise SystemExit("publish_m3.py: prod publishing (--confirm-prod) is prod design step 5, not built yet")
     load_dotenv(ROOT / ".env", override=True)
     log = json.loads(LOG.read_text()) if LOG.exists() else []
 
