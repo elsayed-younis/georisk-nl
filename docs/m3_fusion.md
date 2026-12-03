@@ -40,11 +40,12 @@ yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records 
 | `imperv_frac` | imperviousness % / 100 |
 | `svc_hospital_m` | straight snap (centroid -> nearest node) + drive-network distance (m) to the nearest hospital; NaN if the centroid is > 1000 m from any node or no path |
 | `pop_share_within_15min` | population-weighted share of squares with `hospital_drive.within_15min` |
-| `green_m2_per_capita` | dissolved `green_public` area in the k=1 ring / ring population; NaN if ring population < 1 |
+| `green_m2_per_capita` | dissolved `green_public` area in the k=1 ring / ring population; NaN if ring population < 1. Ring cells outside the study area: prod counts them as 0 population / 0 green (decision D1), sample gives NaN (`ring_outside_study_area`) |
+| `ring_partly_outside_aoi` | bool flag: the cell's k=1 ring has neighbours outside the study area (prod: the AOI; sample: the Golden Tile) |
 
 `valid_pixel_frac_<x>` = valid covered area / cell area (minus masked area); NoData and "outside raster" both lower it.
 `missing_reason_<x>` is filled only where the value is NULL (`no_valid_pixels`, `all_source_squares_suppressed`,
-`no_population`, `ring_outside_golden_tile`, ...). Every rule is also stored in `product.json → aggregation_method`.
+`no_population`, `ring_outside_study_area`, ...). Every rule is also stored in `product.json → aggregation_method`.
 
 ## Processing tiles (H3 hierarchy, not geometry)
 
@@ -69,7 +70,8 @@ area = 158.93 km²); `qa_report.json` records both numbers.
 
 - Golden Tile only. Res 9 children are not exactly nested in the res 6 hexagons, so outer-edge cells can be
   slightly under-covered by M1 vectors (which are clipped to the res 6 union).
-- `green_m2_per_capita` is NaN on the outer ring of the tile (neighbours have no population data).
+- `green_m2_per_capita` is NaN on the outer ring of the Golden Tile (`ring_outside_study_area`: the neighbours have
+  people, but no data in this run); `ring_partly_outside_aoi` marks these cells. In prod the AOI edge follows D1.
 - `water_mask` and `rain_max_daily_mm` are not in SCHEMA 3.1 and are not aggregated.
 
 ## Status (26 Nov 2026)

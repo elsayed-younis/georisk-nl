@@ -139,8 +139,9 @@ livability quantiles of the study area, or narrower fixed bins. v1 keeps the app
 ## 7. Missing data and M3 dependencies
 
 M4 relies only on NaN and `valid_pixel_frac_*`, never on `missing_reason_*` strings, so M3 decision **D5** (rename
-`ring_outside_golden_tile` → `ring_outside_study_area`) does not affect M4. **D1** (green at the AOI edge): edge
-cells get `green_m2_per_capita_completeness = 0` until M3 decides. **D3** (partly-land raster cells): completeness
+`ring_outside_golden_tile` → `ring_outside_study_area`) does not affect M4. **D1** (green at the AOI edge, approved): in prod, ring
+neighbours outside the AOI count as 0 population / 0 green, so edge cells get a value (completeness 1) and are flagged
+by `ring_partly_outside_aoi`; in the Golden Tile they stay NaN (completeness 0). **D3** (partly-land raster cells): completeness
 is taken directly from `valid_pixel_frac_*`, so whatever M3 decides flows through.
 
 ## 8. Limitations

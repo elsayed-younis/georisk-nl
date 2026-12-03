@@ -186,12 +186,13 @@ def test_prod_main_end_to_end(driver_world, tmp_path, monkeypatch):
     import json
     inp, _ = driver_world
     run_ids = {"aoi": "aoi-run", "buildings": "bld-run"}
-    mono, _ = monolithic(inp, run_ids)
+    sample, _ = monolithic(inp, run_ids)
     sample_dir = tmp_path / "data" / "m3" / "out" / "master_table"
     sample_dir.mkdir(parents=True)
-    mono.to_parquet(sample_dir / "master_table.parquet", index=False)   # stands in for the published sample
+    sample.to_parquet(sample_dir / "master_table.parquet", index=False)   # stands in for the published sample
 
     monkeypatch.setattr(bm, "RUN_MODE", "prod")
+    mono, _ = monolithic(inp, run_ids)          # prod values: D1 edge rule for green_m2_per_capita
     monkeypatch.setattr(bm, "load_vectors", lambda: dict(inp))
     monkeypatch.setattr(bm, "source_run_ids", lambda: run_ids)
     monkeypatch.setattr(bm, "ROOT", tmp_path)
@@ -213,6 +214,10 @@ def test_prod_main_end_to_end(driver_world, tmp_path, monkeypatch):
     assert gc["pop_total"]["nan_mismatch"] == 0
     assert set(st["cells_valid_pixel_frac_lt_0_5"]) >= {"ndvi_mean", "canopy_fraction"}
     assert prod["notes"][0].startswith("Randstad prod: 169 res 9 cells")
+    # D1: prod fills the edge cells that sample leaves NaN; the flag is the same in both modes
+    assert st["cells_ring_partly_outside_aoi"] == 6 * 7 == int(sample["ring_partly_outside_aoi"].sum())
+    assert "ring_outside_study_area" not in st["missing_reasons"]["missing_reason_green_m2_per_capita"]
+    assert mono["green_m2_per_capita"].notna().sum() > sample["green_m2_per_capita"].notna().sum()
     pd.testing.assert_frame_equal(pd.read_parquet(out / "master_table" / "master_table.parquet"), mono,
                                   check_exact=False, rtol=1e-6)
     bq = json.loads((out / "building_cell_map" / "qa_report.json").read_text())
@@ -251,3 +256,27 @@ def test_sample_main_end_to_end(driver_world, tmp_path, monkeypatch):
     prod = json.loads((tmp_path / "out" / "master_table" / "product.json").read_text())
     assert qa["run_mode"] == "sample" and qa["checks"]["tiled_equals_monolithic"] and qa["checks"]["tiles_res5"] == 3
     assert prod["notes"] == bm.master_notes("sample", 0, 0) and prod["notes"][0].startswith("Golden Tile sample")
+
+
+def test_green_per_capita_edge_rule_d1():
+    """D1 / D5: a ring leaving the study area is NaN (ring_outside_study_area) in sample and counts the outside
+    neighbours as 0 population / 0 green in prod; ring_partly_outside_aoi flags it in both modes."""
+    disk = h3.grid_disk(CENTRE, 2)
+    universe = set(h3.grid_disk(CENTRE, 1))                  # edge cells: the 6 neighbours of CENTRE
+    cells = cells_gdf(sorted(universe)).assign(h3_id=sorted(universe))
+    pop = pd.Series(10.0, index=sorted(disk))                # outside cells have people: must be ignored in prod
+    green = cells_gdf(sorted(disk))                          # every cell fully green, inside and outside
+    edge = next(c for c in universe if c != CENTRE)
+
+    s = bm.green_per_capita(cells, green, pop, universe).loc[[CENTRE, edge]]
+    assert s.loc[CENTRE, "green_m2_per_capita"] > 0 and not s.loc[CENTRE, "ring_partly_outside_aoi"]
+    assert np.isnan(s.loc[edge, "green_m2_per_capita"])
+    assert s.loc[edge, "missing_reason_green_m2_per_capita"] == "ring_outside_study_area"
+    assert s.loc[edge, "ring_partly_outside_aoi"]
+
+    p = bm.green_per_capita(cells, green, pop, universe, outside_as_zero=True).loc[[CENTRE, edge]]
+    assert p.loc[CENTRE, "green_m2_per_capita"] == s.loc[CENTRE, "green_m2_per_capita"]
+    inside = [c for c in h3.grid_disk(edge, 1) if c in universe]
+    expected = cells_gdf(inside).geometry.union_all().area / (10.0 * len(inside))
+    assert len(inside) < 7 and p.loc[edge, "green_m2_per_capita"] == pytest.approx(expected, rel=1e-5)
+    assert p.loc[edge, "missing_reason_green_m2_per_capita"] is None and p.loc[edge, "ring_partly_outside_aoi"]

@@ -27,7 +27,7 @@ The aggregation rules do not change. Prod changes only *which cells* are process
 | `zonal.read()` | loads a whole raster into memory | **done (step 2):** `read(path, bounds=...)` reads the pixel window (tile bbox + 1 pixel margin). The `ndsm` / `flow_acc` / `bluespot` mosaics are ~1,058 M px at 5 m, ~4.2 GB uncompressed each (M2 §6), so they can't be loaded whole |
 | `load_inputs()` | loads every vector whole | **done (step 3):** `load_vectors()` reads vectors once (no rasters); `tile_inputs()` subsets population and buildings by the cells' bbox, green by bbox + 1 km, canopy-mask buildings by the raster window |
 | `hospital_distance()` | Dijkstra inside `compute()` (per tile) | **done (step 3):** `hospital_network()` runs one multi-source Dijkstra for all tiles; `hospital_distance()` only looks it up |
-| `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | **done (step 3):** pass 1 computes `pop_total` for all cells (tile by tile); pass 2 reads neighbours from it. Edge rule still open: decision D1 |
+| `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | **done (step 3):** pass 1 computes `pop_total` for all cells (tile by tile); pass 2 reads neighbours from it. **Edge rule done (D1):** prod counts ring cells outside the AOI as 0 population / 0 green; sample keeps NaN, reason renamed `ring_outside_study_area` (D5); flag column `ring_partly_outside_aoi` in both modes |
 | `fetch_inputs.py` | rasters always `run_mode="sample"`; one `run_id` per input | **done (step 1):** `config/m3_inputs.yaml` → `prod:` section; prefix from each pin's `run_mode`; no local fallback in prod |
 | `publish_m3.py` | `run_mode="sample"` hard-coded | **done (step 5):** `RUN_MODE=prod` plus `--confirm-prod` to upload (same rule as M1); the dry run needs no flag; the default stays sample |
 | `notes` / QA strings | "Golden Tile", "4116" | **done (step 4):** `master_notes()` / building-map notes by mode and cell count; sample notes unchanged |
@@ -95,15 +95,15 @@ whole array), and a driver test on 2 small synthetic tiles.
 M3 does **not** need the Azure VM (no hydrology, windowed reads only). Proposal: run on a laptop with ≥16 GB RAM
 and ~20 GB free disk; fall back to M2's VM if pass 2 does not fit. See decision D4.
 
-## 6. Decisions needed (M0 / M4)
+## 6. Decisions (all approved by M0, 3 Dec 2026, PR #17)
 
-| # | Question | M3 proposal |
+| # | Question | M3 proposal (approved) |
 |---|---|---|
-| D1 | `green_m2_per_capita` where the k=1 ring leaves the AOI (coast, province border). Today it is NaN; in prod that blanks every border cell | neighbours **outside the AOI count as population 0 and green 0** (the AOI is the study area). Reason `ring_partly_outside_aoi` is recorded as a flag column, not as NaN. Needs M4's agreement (it changes the indicator at the edges) |
-| D2 | Hospitals just outside the AOI: is M1's prod `services` / `road_graph_drive` extent AOI + 5 km? | yes: same 5 km buffer as the graph, otherwise edge cells get a wrongly long `svc_hospital_m` |
-| D3 | Raster stats for partly-land cells: over the whole cell (current: sea/outside pixels are NoData and lower `valid_pixel_frac`) or over the land part only | keep the current rule (whole cell); M4 can filter on `valid_pixel_frac_*` / `coverage_fraction` |
+| D1 | `green_m2_per_capita` where the k=1 ring leaves the AOI (coast, province border). Today it is NaN; in prod that blanks every border cell | neighbours **outside the AOI count as population 0 and green 0** (the AOI is the study area). `ring_partly_outside_aoi` is recorded as a flag column, not as NaN. **Done** in `green_per_capita(outside_as_zero=...)` (prod only: the Golden Tile edge is not the study-area edge) |
+| D2 | Hospitals just outside the AOI: is M1's prod `services` / `road_graph_drive` extent AOI + 5 km? | yes: same 5 km buffer as the graph, otherwise edge cells get a wrongly long `svc_hospital_m`. M1 builds it (#16) |
+| D3 | Raster stats for partly-land cells: over the whole cell (current: sea/outside pixels are NoData and lower `valid_pixel_frac`) or over the land part only | keep the current rule (whole cell); M4 can filter on `valid_pixel_frac_*` / `coverage_fraction`. No code change |
 | D4 | Where M3 prod runs | laptop (no VM cost); VM only if pass 2 does not fit |
-| D5 | `missing_reason` value `ring_outside_golden_tile` | rename to `ring_outside_study_area` in both modes (M4 must not depend on the old string) |
+| D5 | `missing_reason` value `ring_outside_golden_tile` | rename to `ring_outside_study_area` in both modes (M4 must not depend on the old string). **Done**; M4 reads no `missing_reason_*` string |
 
 ## 7. Dependencies (gating)
 
@@ -122,7 +122,7 @@ Everything up to step 5 can be built and tested **now on the Golden Tile sample 
 |---|---|---|
 | 1 | `RUN_MODE` in `m3_utils`; cell universe (golden / randstad); `m3_inputs.yaml` `prod:` section; mode-aware fetch prefix; `build_master` / `publish_m3` refuse prod until steps 3 / 5 | **done**: `tests/test_m3_mode.py`; sample `h3_cells` byte-identical to `dev` on a synthetic AOI |
 | 2 | Windowed raster reads in `zonal.py` + window-snapping test | **done**: `zonal.read(path, bounds=...)`; `tests/test_m3_window.py` (same stats as the whole raster in all 3 modes, with the building mask, coarse pixels, raster edges) |
-| 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | **done in code**: `build_master.run_tiles()` / `tile_inputs()`; the sample tiled check now runs this driver; `tests/test_m3_driver.py` (169 real cells over 3 tiles, synthetic inputs: driver == monolithic, cache reuse and invalidation, ring/mask subsets). **Still to run** on the real Golden Tile inputs (needs `.env`) |
+| 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | **done in code**: `build_master.run_tiles()` / `tile_inputs()`; the sample tiled check now runs this driver; `tests/test_m3_driver.py` (169 real cells over 3 tiles, synthetic inputs: driver == monolithic, cache reuse and invalidation, ring/mask subsets). Run on the real Golden Tile inputs (3 Dec 2026): QA PASS, `tiled_equals_monolithic: true`, 4 tiles, population −0.000002 % |
 | 4 | Prod QA (§4) and mode-driven `notes` | **done in code**: `RUN_MODE=prod build_master.py` runs the tile driver (cache in `data/m3/prod/work/tiles`) and writes coverage, population ±1 % overall and per tile, edge-cell counts, local-input flag and the Golden Tile cross-check (reads `data/m3/out/master_table` if present); clean stop on missing inputs. Tests: prod and sample `main()` end to end on synthetic inputs, QA helpers |
 | 5 | `RUN_MODE=prod publish_m3.py` (dry run) / `--upload --confirm-prod` | **done in code**: the dry run plans `gold/master/...` (`lake.publish` routes `run_mode=prod` there); upload needs `--confirm-prod`, a PASS `qa_report` and the same run mode; `--allow-local-inputs` refused in prod; upload log `data/m3/prod/work/run_ids.json`. `tests/test_m3_publish.py` (fake `lake.publish`, no lake access). **No prod upload until M0's go** |
 | 6 | Dry run on 2 real tiles (one coastal, one inland) when M1/M2 prod inputs exist; measure RAM and time | numbers replace the estimates in §5 |
