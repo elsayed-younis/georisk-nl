@@ -179,3 +179,75 @@ def test_tile_inputs_cover_rings_and_mask_window(driver_world):
         edge_bld += len(need_b - set(ti["bld"].index))
     # the cases the subsets exist for really occur in this fixture
     assert edge_green > 0 and edge_bld > 0
+
+
+def test_prod_main_end_to_end(driver_world, tmp_path, monkeypatch):
+    """build_master.main() in prod mode on the synthetic world: tile driver, prod QA, notes, release files."""
+    import json
+    inp, _ = driver_world
+    run_ids = {"aoi": "aoi-run", "buildings": "bld-run"}
+    mono, _ = monolithic(inp, run_ids)
+    sample_dir = tmp_path / "data" / "m3" / "out" / "master_table"
+    sample_dir.mkdir(parents=True)
+    mono.to_parquet(sample_dir / "master_table.parquet", index=False)   # stands in for the published sample
+
+    monkeypatch.setattr(bm, "RUN_MODE", "prod")
+    monkeypatch.setattr(bm, "load_vectors", lambda: dict(inp))
+    monkeypatch.setattr(bm, "source_run_ids", lambda: run_ids)
+    monkeypatch.setattr(bm, "ROOT", tmp_path)
+    monkeypatch.setattr(bm, "DATA", tmp_path / "data" / "m3" / "prod")
+    monkeypatch.setattr(bm, "OUT", tmp_path / "data" / "m3" / "prod" / "out")
+    monkeypatch.setattr(sys, "argv", ["build_master.py"])
+    bm.main()
+
+    out = tmp_path / "data" / "m3" / "prod" / "out"
+    qa = json.loads((out / "master_table" / "qa_report.json").read_text())
+    prod = json.loads((out / "master_table" / "product.json").read_text())
+    c, st = qa["checks"], qa["stats"]
+    assert qa["run_mode"] == "prod" and c["status"] == "PASS" and c["covers_universe"] and c["tiles_res5"] == 3
+    assert c["population_conserved"] and c["population_tiles_outside_1pct"] == {}
+    assert len(st["population_pct_diff_by_tile"]) == 3
+    assert "tiled_equals_monolithic" not in c                     # prod does not recompute monolithically
+    gc = st["golden_tile_cross_check"]
+    assert gc["cells_compared"] == 169 and gc["ndvi_mean"]["abs_diff_max"] == 0
+    assert gc["pop_total"]["nan_mismatch"] == 0
+    assert set(st["cells_valid_pixel_frac_lt_0_5"]) >= {"ndvi_mean", "canopy_fraction"}
+    assert prod["notes"][0].startswith("Randstad prod: 169 res 9 cells")
+    pd.testing.assert_frame_equal(pd.read_parquet(out / "master_table" / "master_table.parquet"), mono,
+                                  check_exact=False, rtol=1e-6)
+    bq = json.loads((out / "building_cell_map" / "qa_report.json").read_text())
+    assert bq["run_mode"] == "prod" and bq["checks"]["h3_in_master_table"]
+    assert len(list((tmp_path / "data" / "m3" / "prod" / "work" / "tiles").glob("*.json"))) == 3
+
+
+def test_qa_helpers():
+    ids = sorted(h3.grid_disk(CENTRE, 7))
+    tiles = sorted({h3.cell_to_parent(c, 5) for c in ids})
+    t = pd.DataFrame({"h3_id": ids, "pop_total": np.float32(10.0),
+                      "valid_pixel_frac_ndvi_mean": np.r_[np.full(10, 0.2), np.ones(len(ids) - 10)]})
+    t.loc[0, "pop_total"] = np.nan                                  # an all-suppressed cell counts 0
+    got = t["pop_total"].groupby(t["h3_id"].map(lambda c: h3.cell_to_parent(c, 5))).sum()
+    ref = {k: float(v) for k, v in got.items()}
+    ref[tiles[0]] *= 1.05                                           # one tile 5 % off
+    per = bm.population_by_tile(t, {**ref, "85ffffffffffffff": 0.0})
+    assert abs(per[tiles[0]]) > 1 and all(per[k] == 0 for k in tiles[1:]) and per["85ffffffffffffff"] == 0.0
+    assert bm.pct_diff(1.0, 0.0) == float("inf")
+    assert bm.edge_cells(t) == {"ndvi_mean": 10}
+    cov = bm.coverage_checks(t.iloc[1:], set(ids) | {h3.latlng_to_cell(52.37, 4.89, 9)})
+    assert not cov["covers_universe"] and cov["cells_missing"] == 2 and cov["cells_extra"] == 0
+
+
+def test_sample_main_end_to_end(driver_world, tmp_path, monkeypatch):
+    """Sample main() after the step 4 rewrite: monolithic table + tiled == monolithic check, sample notes."""
+    import json
+    inp, _ = driver_world
+    whole = {**inp, "rasters": {r: bm.zonal.read(bm.raster_path(r)) for r in inp["rasters_present"]}}
+    monkeypatch.setattr(bm, "load_inputs", lambda: dict(whole))
+    monkeypatch.setattr(bm, "source_run_ids", lambda: {"buildings": "bld-run"})
+    monkeypatch.setattr(bm, "OUT", tmp_path / "out")
+    monkeypatch.setattr(sys, "argv", ["build_master.py"])
+    bm.main()
+    qa = json.loads((tmp_path / "out" / "master_table" / "qa_report.json").read_text())
+    prod = json.loads((tmp_path / "out" / "master_table" / "product.json").read_text())
+    assert qa["run_mode"] == "sample" and qa["checks"]["tiled_equals_monolithic"] and qa["checks"]["tiles_res5"] == 3
+    assert prod["notes"] == bm.master_notes("sample", 0, 0) and prod["notes"][0].startswith("Golden Tile sample")

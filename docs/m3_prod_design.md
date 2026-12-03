@@ -30,7 +30,7 @@ The aggregation rules do not change. Prod changes only *which cells* are process
 | `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | **done (step 3):** pass 1 computes `pop_total` for all cells (tile by tile); pass 2 reads neighbours from it. Edge rule still open: decision D1 |
 | `fetch_inputs.py` | rasters always `run_mode="sample"`; one `run_id` per input | **done (step 1):** `config/m3_inputs.yaml` → `prod:` section; prefix from each pin's `run_mode`; no local fallback in prod |
 | `publish_m3.py` | `run_mode="sample"` hard-coded | `RUN_MODE=prod` **plus** a hand-typed `--confirm-prod` (same rule as M1 and M2). The default stays sample |
-| `notes` / QA strings | "Golden Tile", "4116" | built from the run (cell count, tile count, mode) |
+| `notes` / QA strings | "Golden Tile", "4116" | **done (step 4):** `master_notes()` / building-map notes by mode and cell count; sample notes unchanged |
 
 ## 3. Pipeline (prod)
 
@@ -123,7 +123,7 @@ Everything up to step 5 can be built and tested **now on the Golden Tile sample 
 | 1 | `RUN_MODE` in `m3_utils`; cell universe (golden / randstad); `m3_inputs.yaml` `prod:` section; mode-aware fetch prefix; `build_master` / `publish_m3` refuse prod until steps 3 / 5 | **done**: `tests/test_m3_mode.py`; sample `h3_cells` byte-identical to `dev` on a synthetic AOI |
 | 2 | Windowed raster reads in `zonal.py` + window-snapping test | **done**: `zonal.read(path, bounds=...)`; `tests/test_m3_window.py` (same stats as the whole raster in all 3 modes, with the building mask, coarse pixels, raster edges) |
 | 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | **done in code**: `build_master.run_tiles()` / `tile_inputs()`; the sample tiled check now runs this driver; `tests/test_m3_driver.py` (169 real cells over 3 tiles, synthetic inputs: driver == monolithic, cache reuse and invalidation, ring/mask subsets). **Still to run** on the real Golden Tile inputs (needs `.env`) |
-| 4 | Prod QA (§4) and mode-driven `notes` | `qa_report.json` has every §4 check |
+| 4 | Prod QA (§4) and mode-driven `notes` | **done in code**: `RUN_MODE=prod build_master.py` runs the tile driver (cache in `data/m3/prod/work/tiles`) and writes coverage, population ±1 % overall and per tile, edge-cell counts, local-input flag and the Golden Tile cross-check (reads `data/m3/out/master_table` if present); clean stop on missing inputs. Tests: prod and sample `main()` end to end on synthetic inputs, QA helpers |
 | 5 | `RUN_MODE=prod publish_m3.py --confirm-prod` (dry run only) | the dry run prints `gold/master/...`, refuses without the flag |
 | 6 | Dry run on 2 real tiles (one coastal, one inland) when M1/M2 prod inputs exist; measure RAM and time | numbers replace the estimates in §5 |
 | 7 | Full prod run → QA → M0 review → publish (new run_ids, never overwrite) | gold prod runs listed in the PR |

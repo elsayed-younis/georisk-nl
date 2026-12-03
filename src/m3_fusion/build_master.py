@@ -25,8 +25,8 @@ import shapely
 from scipy.spatial import cKDTree
 
 import zonal
-from m3_utils import (OUT, OWNER, PROCESSING_VERSION, RES, RUN_MODE, TILE_RES, VERSION, now_iso, raster_path,
-                      source_run_ids, vector_path, write_release)
+from m3_utils import (DATA, OUT, OWNER, PROCESSING_VERSION, RES, ROOT, RUN_MODE, TILE_RES, VERSION, now_iso,
+                      raster_path, source_run_ids, vector_path, write_release)
 
 SNAP_MAX_M = 300           # hospital -> node snap, same rule as silver/access/hospital_drive (SCHEMA 1.6)
 CELL_SNAP_MAX_M = 1000     # cell centroid -> node; beyond this there is no drivable road near the cell
@@ -75,6 +75,13 @@ for col, (r, mode, stat, scale) in RASTER_COLS.items():
 
 def load_vectors():
     """Vectors, the road graph, and which rasters exist (rasters themselves are not read here)."""
+    need = [OUT / "h3_cells" / "h3_cells.parquet"] + [vector_path(n) for n in
+                                                       ("population_100m", "buildings", "green_public", "services",
+                                                        "hospital_drive", "road_graph_drive")]
+    absent = [str(f) for f in need if not f.exists()]
+    if absent:
+        raise SystemExit("missing inputs (run fetch_inputs.py and build_cells.py first; in prod every input must be "
+                         "a published silver run):\n  " + "\n  ".join(absent))
     cells = gpd.read_parquet(OUT / "h3_cells" / "h3_cells.parquet")
     pop = gpd.read_parquet(vector_path("population_100m"))
     bld = gpd.read_parquet(vector_path("buildings"))
@@ -284,7 +291,7 @@ def _tile_key(tile, cells_t, run_ids):
     return h
 
 
-def run_tiles(inp, cells, universe, run_ids, work=None, log=print):
+def run_tiles(inp, cells, universe, run_ids, work=None, log=print, qa=None):
     """Master table tile by tile (res 5 parents). Never holds a whole raster in memory.
 
     pass 1: pop_total of every cell (per tile), so a cell's k=1 ring can read neighbours in other tiles
@@ -292,6 +299,7 @@ def run_tiles(inp, cells, universe, run_ids, work=None, log=print):
     pass 2: per tile, compute() on tile inputs; with `work`, each tile is saved as <tile>.parquet (+ building map)
             with a key of its cells and input run ids, and an unchanged tile is read back instead of recomputed
     Returns (finalized master table, building_cell_map) - the same as compute() on all cells at once.
+    With a `qa` dict, pass 1 also stores qa["pop_ref"][tile] = published squares x overlap share over the tile.
     """
     tiles = {}
     for i, c in enumerate(cells["h3_id"]):
@@ -301,7 +309,10 @@ def run_tiles(inp, cells, universe, run_ids, work=None, log=print):
     pops = []
     for t, cells_t in parts.items():
         pop_t = _subset(inp["pop"], shapely.box(*cells_t.total_bounds))
-        pops.append(population(cells_t, pop_t, inp["acc"])[0]["pop_total"])
+        pop_df, ov = population(cells_t, pop_t, inp["acc"])
+        pops.append(pop_df["pop_total"])
+        if qa is not None:
+            qa.setdefault("pop_ref", {})[t] = published_share_sum(ov)
     shared = {**inp, "pop_total_all": pd.concat(pops), "net": hospital_network(inp["svc"], inp["G"])}
 
     if work is not None:
@@ -329,6 +340,88 @@ def run_tiles(inp, cells, universe, run_ids, work=None, log=print):
     return finalize(pd.concat(tables, ignore_index=True), run_ids), bmap
 
 
+# ---- QA helpers (prod design step 4) --------------------------------------------------------------------------
+def published_share_sum(ov):
+    """Reference population: published CBS squares x their overlap share with the cells (suppressed squares out)."""
+    pub = ov["pop_status"] == "published"
+    return float(np.nansum(ov.loc[pub, "aantal_inwoners"] * ov.loc[pub, "share"]))
+
+
+def pct_diff(got, ref):
+    if ref == 0:
+        return 0.0 if got == 0 else float("inf")
+    return round(100 * (got - ref) / ref, 6)
+
+
+def population_by_tile(table, pop_ref):
+    """tile -> % difference between the tile's sum of pop_total and its reference (pop_ref from run_tiles)."""
+    tiles = table["h3_id"].map(lambda c: h3.cell_to_parent(c, TILE_RES))
+    got = table["pop_total"].groupby(tiles).sum()          # NaN cells (all squares suppressed) count 0
+    return {t: pct_diff(float(got.get(t, 0.0)), ref) for t, ref in sorted(pop_ref.items())}
+
+
+def coverage_checks(table, universe):
+    ids = set(table["h3_id"])
+    return {"unique_id": bool(table["h3_id"].is_unique),
+            "h3_valid_res9": all(h3.is_valid_cell(c) and h3.get_resolution(c) == RES for c in table["h3_id"]),
+            "covers_universe": ids == set(universe),
+            "cells_missing": len(set(universe) - ids), "cells_extra": len(ids - set(universe))}
+
+
+def edge_cells(table, below=0.5):
+    """Cells with valid_pixel_frac_<x> < `below`, per raster column (coast, AOI border, raster edge)."""
+    return {c.removeprefix("valid_pixel_frac_"): int((table[c] < below).sum())
+            for c in table if c.startswith("valid_pixel_frac_")}
+
+
+def golden_cross_check(table, sample):
+    """Prod values on the Golden Tile cells vs the published sample table, per value column. Reported, not
+    pass/fail: inputs differ (Randstad mosaics vs Golden Tile runs, lst_c range 60 -> 70 C)."""
+    a = table.set_index("h3_id")
+    b = sample.set_index("h3_id")
+    common = a.index.intersection(b.index)
+    out = {"cells_compared": int(len(common))}
+    for c in ORDER[4:]:
+        if c not in a or c not in b or not len(common):
+            continue
+        x, y = a.loc[common, c].astype("float64"), b.loc[common, c].astype("float64")
+        both = x.notna() & y.notna()
+        d = (x[both] - y[both]).abs()
+        out[c] = {"n": int(both.sum()), "nan_mismatch": int((x.isna() != y.isna()).sum()),
+                  "abs_diff_median": round(float(d.median()), 6) if len(d) else None,
+                  "abs_diff_p95": round(float(d.quantile(0.95)), 6) if len(d) else None,
+                  "abs_diff_max": round(float(d.max()), 6) if len(d) else None}
+    return out
+
+
+def master_notes(mode, n_cells, n_tiles):
+    if mode == "sample":
+        return [
+            "Golden Tile sample (4116 res 9 cells = children of the 12 res 6 cells)",
+            "cells on the outer edge of the tile may be slightly under-covered by M1 vectors (H3 children are not "
+            "exactly nested in the res 6 hexagons)",
+            "pop_total = 0 where no CBS square overlaps the cell: CBS publishes inhabited squares only (genuine zero)",
+            "green_m2_per_capita is NaN for cells whose k=1 ring leaves the Golden Tile (no population there)",
+            "canopy_fraction: pixels whose centre lies in a building footprint are excluded (not set to 0); "
+            "valid_pixel_frac_canopy_fraction is computed on the non-building area",
+            "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
+            "source_run_ids values 'local:<sha>' mark inputs not yet published to the lake",
+        ]
+    return [
+        f"Randstad prod: {n_cells} res 9 cells overlapping silver/aoi/randstad_land, processed in {n_tiles} res 5 "
+        "tiles (config/randstad_tiles.yaml); tile-by-tile processing equals one-shot processing (verified on the "
+        "Golden Tile by the sample run)",
+        "pop_total = 0 where no CBS square overlaps the cell: CBS publishes inhabited squares only (genuine zero)",
+        "green_m2_per_capita is NaN for cells whose k=1 ring leaves the study area (ring_outside_golden_tile; "
+        "edge rule pending, docs/m3_prod_design.md decision D1)",
+        "canopy_fraction: pixels whose centre lies in a building footprint are excluded (not set to 0); "
+        "valid_pixel_frac_canopy_fraction is computed on the non-building area",
+        "coast / AOI-border cells: raster pixels outside the AOI (+500 m) are NoData and lower valid_pixel_frac_*; "
+        "see qa_report stats.cells_valid_pixel_frac_lt_0_5",
+        "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
+    ]
+
+
 ORDER = ["h3_id", "h3_resolution", "area_m2", "coverage_fraction", "pop_total", "pop_suppressed_squares",
          "n_buildings", "built_ratio", "mean_height_m", "building_volume_m3", *RASTER_COLS,
          "svc_hospital_m", "pop_share_within_15min", "green_m2_per_capita"]
@@ -348,43 +441,62 @@ def finalize(df, run_ids):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--skip-tiled-check", action="store_true")
+    ap.add_argument("--skip-tiled-check", action="store_true", help="sample only: skip the tiled == monolithic run")
     args = ap.parse_args()
-    if RUN_MODE != "sample":
-        # the tile driver exists (run_tiles); prod QA / notes / main are step 4 (docs/m3_prod_design.md §8)
-        raise SystemExit("build_master.py: RUN_MODE=prod needs the prod QA and notes (prod design step 4), not built yet")
     t0 = time.time()
-    inp = load_inputs()
+    prod = RUN_MODE == "prod"
+    inp = load_vectors() if prod else load_inputs()      # prod never reads a whole raster
     cells = inp["cells"]
     universe = set(cells["h3_id"])
-    pop_all, ov = population(cells, inp["pop"], inp["acc"])
-    inp["pop_total_all"] = pop_all["pop_total"]
-
-    mono, bmap = compute(cells, inp, universe)
     run_ids = source_run_ids()
-    mono = finalize(mono, run_ids)
-    print(f"monolithic: {len(mono)} cells, {time.time() - t0:.0f} s", flush=True)
+    n_tiles = len({h3.cell_to_parent(c, TILE_RES) for c in universe})
+
+    if prod:
+        tq = {}
+        mono, bmap = run_tiles(inp, cells, universe, run_ids, work=DATA / "work" / "tiles",
+                               log=lambda m: print(m, flush=True), qa=tq)
+        tile_pop = sum(tq["pop_ref"].values())
+        print(f"tile driver: {len(mono)} cells in {n_tiles} tiles, {time.time() - t0:.0f} s", flush=True)
+    else:
+        pop_all, ov = population(cells, inp["pop"], inp["acc"])
+        inp["pop_total_all"] = pop_all["pop_total"]
+        mono, bmap = compute(cells, inp, universe)
+        mono = finalize(mono, run_ids)
+        tile_pop = published_share_sum(ov)
+        print(f"monolithic: {len(mono)} cells, {time.time() - t0:.0f} s", flush=True)
 
     # ---- QA ------------------------------------------------------------------------------------------
+    cov = coverage_checks(mono, universe)
     checks = {"status": "PASS" if not inp["missing_inputs"] else "INCOMPLETE",
-              "missing_inputs": inp["missing_inputs"], "unique_id": bool(mono["h3_id"].is_unique),
-              "h3_valid_res9": all(h3.is_valid_cell(c) and h3.get_resolution(c) == RES for c in mono["h3_id"])}
+              "missing_inputs": inp["missing_inputs"], "unique_id": cov["unique_id"],
+              "h3_valid_res9": cov["h3_valid_res9"]}
     # population conservation: sum over cells vs published squares x share inside the cells
-    tile_pop = float(np.nansum(ov.loc[ov["pop_status"] == "published", "aantal_inwoners"]
-                               * ov.loc[ov["pop_status"] == "published", "share"]))
     cell_pop = float(mono["pop_total"].sum(skipna=True))
     pop_all_squares = float(inp["pop"].loc[inp["pop"]["pop_status"] == "published", "aantal_inwoners"].sum())
-    checks["population_conserved_pct_diff"] = round(100 * (cell_pop - tile_pop) / tile_pop, 6)
+    checks["population_conserved_pct_diff"] = pct_diff(cell_pop, tile_pop)
     checks["population_conserved"] = abs(checks["population_conserved_pct_diff"]) <= 1.0
-    if not args.skip_tiled_check:
+    if prod:
+        per_tile = population_by_tile(mono, tq["pop_ref"])
+        checks["population_tiles_outside_1pct"] = {t: v for t, v in per_tile.items() if abs(v) > 1.0}
+        checks["population_conserved"] = (checks["population_conserved"]
+                                          and not checks["population_tiles_outside_1pct"])
+        checks["covers_universe"] = cov["covers_universe"]
+        checks["cells_missing"], checks["cells_extra"] = cov["cells_missing"], cov["cells_extra"]
+        checks["tiles_res5"] = n_tiles
+    elif not args.skip_tiled_check:
         # the prod tile driver (windowed rasters, per-tile vectors, global Dijkstra) must reproduce the
         # one-shot table exactly: this is the tiled == monolithic check of SCHEMA 3 for the code prod runs
         tiled, tiled_bmap = run_tiles(inp, cells, universe, run_ids)
         pd.testing.assert_frame_equal(tiled, mono, check_exact=False, rtol=1e-6)
         pd.testing.assert_frame_equal(tiled_bmap, bmap.sort_values("identificatie").reset_index(drop=True))
         checks["tiled_equals_monolithic"] = True
-        checks["tiles_res5"] = len({h3.cell_to_parent(c, TILE_RES) for c in universe})
+        checks["tiles_res5"] = n_tiles
+    local = sorted(k for k, v in run_ids.items() if str(v).startswith("local:"))
+    checks["local_inputs"] = local
+    if prod and local:
+        checks["status"] = "INCOMPLETE"
     assert checks["unique_id"] and checks["h3_valid_res9"] and checks["population_conserved"], checks
+    assert not prod or checks["covers_universe"], checks
 
     nulls = {c: int(mono[c].isna().sum()) for c in ORDER[4:]}
     reasons = {c: mono[c].value_counts().to_dict() for c in mono if c.startswith("missing_reason_")}
@@ -396,23 +508,19 @@ def main():
         "building_cell_map_rows": len(bmap),
         "green_public_sum_area_km2": round(float(inp["green"].geometry.area.sum()) / 1e6, 4),
         "green_public_dissolved_km2": round(float(inp["green"].geometry.union_all().area) / 1e6, 4),
+        "cells_valid_pixel_frac_lt_0_5": edge_cells(mono),
     }
+    if prod:
+        stats["population_pct_diff_by_tile"] = per_tile
+        sample_table = ROOT / "data" / "m3" / "out" / "master_table" / "master_table.parquet"
+        stats["golden_tile_cross_check"] = (golden_cross_check(mono, pd.read_parquet(sample_table))
+                                            if sample_table.exists() else
+                                            {"skipped": f"no sample table at {sample_table.relative_to(ROOT)}"})
 
     out = OUT / "master_table"
     out.mkdir(parents=True, exist_ok=True)
     f = out / "master_table.parquet"
     mono.to_parquet(f, index=False)
-    notes = [
-        "Golden Tile sample (4116 res 9 cells = children of the 12 res 6 cells)",
-        "cells on the outer edge of the tile may be slightly under-covered by M1 vectors (H3 children are not "
-        "exactly nested in the res 6 hexagons)",
-        "pop_total = 0 where no CBS square overlaps the cell: CBS publishes inhabited squares only (genuine zero)",
-        "green_m2_per_capita is NaN for cells whose k=1 ring leaves the Golden Tile (no population there)",
-        "canopy_fraction: pixels whose centre lies in a building footprint are excluded (not set to 0); "
-        "valid_pixel_frac_canopy_fraction is computed on the non-building area",
-        "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
-        "source_run_ids values 'local:<sha>' mark inputs not yet published to the lake",
-    ]
     write_release(out, f, {
         "dataset_id": "gold/master/master_table", "owner_module": OWNER,
         "source_id": "silver M1 vectors + silver M2 rasters (see source_run_ids)",
@@ -421,8 +529,9 @@ def main():
                               "ERA5-Land 2022-2025, RIVM GCN 2025, CLMS IMD 2024",
         "retrieval_date": now_iso()[:10], "version": VERSION, "processing_version": PROCESSING_VERSION,
         "license": "CC BY 4.0 + ODbL 1.0 (OSM-derived columns) + Copernicus licences (see docs/ATTRIBUTIONS.md)",
-        "aggregation_method": AGGREGATION, "source_run_ids": run_ids, "notes": notes,
-    }, {"dataset_id": "gold/master/master_table", "generated_at": now_iso(), "run_mode": "sample",
+        "aggregation_method": AGGREGATION, "source_run_ids": run_ids,
+        "notes": master_notes(RUN_MODE, len(universe), n_tiles),
+    }, {"dataset_id": "gold/master/master_table", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": checks, "stats": stats})
 
     out_b = OUT / "building_cell_map"
@@ -430,15 +539,17 @@ def main():
     fb = out_b / "building_cell_map.parquet"
     assert bmap["identificatie"].is_unique
     bmap.to_parquet(fb, index=False)
+    where = "a Golden Tile res 9 cell" if not prod else "a Randstad res 9 cell (master_table rows)"
     write_release(out_b, fb, {
         "dataset_id": "gold/master/building_cell_map", "owner_module": OWNER,
         "source_id": "silver/vector/buildings centroid -> h3.latlng_to_cell(res 9)",
         "crs": "n/a", "temporal_reference": "3D BAG snapshot (see source_run_ids)",
         "retrieval_date": now_iso()[:10], "version": VERSION, "processing_version": PROCESSING_VERSION,
         "license": "CC BY 4.0", "source_run_ids": {"buildings": run_ids.get("buildings")},
-        "notes": ["one row per building whose centroid falls in a Golden Tile res 9 cell",
-                  f"{len(inp['bld']) - len(bmap)} buildings with centroid outside the 4116 cells are not mapped"],
-    }, {"dataset_id": "gold/master/building_cell_map", "generated_at": now_iso(), "run_mode": "sample",
+        "notes": [f"one row per building whose centroid falls in {where}",
+                  f"{len(inp['bld']) - len(bmap)} buildings with centroid outside the {len(universe)} cells "
+                  "are not mapped"],
+    }, {"dataset_id": "gold/master/building_cell_map", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {"status": "PASS", "identificatie_unique": True,
                    "h3_in_master_table": bool(bmap["h3_id"].isin(set(mono["h3_id"])).all())},
         "stats": {"rows": len(bmap), "buildings_in_input": len(inp["bld"])}})
