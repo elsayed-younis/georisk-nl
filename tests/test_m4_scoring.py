@@ -44,15 +44,24 @@ def approved(scoring=SCORING, weights=WEIGHTS):
 
 
 # ── shipped configs ───────────────────────────────────────────────────────────────────────────────────────
-def test_registry_has_all_13_fields_and_is_draft():
+def draft():
+    """In-memory draft copies of the shipped (approved) configs, to test the ADR-014 gates."""
+    s, w = copy.deepcopy(SCORING), copy.deepcopy(WEIGHTS)
+    for i in s["indicators"]:
+        i["approval_status"] = "draft"
+    w["methodology_status"] = "draft"
+    return s, w
+
+
+def test_registry_has_all_13_fields_and_is_approved():
     inds = sc.validate(SCORING, WEIGHTS, THRESHOLDS)
     assert len(inds) == 19
     for i in inds:
         assert set(sc.REGISTRY_FIELDS) <= set(i)
-        assert i["approval_status"] == "draft"
-        assert i["interpretation_rule"].startswith("PROPOSAL")
-    assert WEIGHTS["methodology_status"] == "draft" and THRESHOLDS["status"] == "draft"
-    assert SCORING["proposals_pending"]
+        assert i["approval_status"] == "approved"
+        assert "PROPOSAL" not in i["interpretation_rule"]
+    assert WEIGHTS["methodology_status"] == "approved" and THRESHOLDS["status"] == "approved"
+    assert SCORING["approved_by"] == "M0" and sc.composite_approved(inds, WEIGHTS)
 
 
 def test_model_version_is_hash_of_scoring_yaml(tmp_path):
@@ -65,12 +74,13 @@ def test_model_version_is_hash_of_scoring_yaml(tmp_path):
 # ── draft gates (ADR-014) ─────────────────────────────────────────────────────────────────────────────────
 def test_draft_has_no_scores_no_livability_all_unknown():
     m = master()
-    t, info = sc.build(m, SCORING, WEIGHTS, THRESHOLDS, "mv")
+    ds, dw = draft()
+    t, info = sc.build(m, ds, dw, THRESHOLDS, "mv")
     assert not [c for c in t if c.endswith("_score")]
     assert "livability_score" not in t
     assert (t["risk_class"] == "unknown").all()
     assert info["scored_indicators"] == [] and not info["composite_approved"]
-    assert sc.qa(m, t, SCORING, WEIGHTS)["status"] == "PASS"
+    assert sc.qa(m, t, ds, dw)["status"] == "PASS"
     assert set(json.loads(t["scaling_params"][0])) == {i["indicator_id"] for i in SCORING["indicators"]
                                                        if i["polarity"] != "context"}
 
@@ -111,7 +121,7 @@ def test_constant_or_empty_indicator_scores_nan():
     assert sc.scaling_params([np.nan])["n"] == 0
 
 
-# ── approved path (in-memory approval, configs on disk stay draft) ────────────────────────────────────────
+# ── approved path ────────────────────────────────────────
 def test_approved_writes_scores_livability_and_classes():
     m = master(40)
     s, w = approved()

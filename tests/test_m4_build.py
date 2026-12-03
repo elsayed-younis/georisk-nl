@@ -29,10 +29,10 @@ def test_build_writes_release_that_publish_accepts(tmp_path, monkeypatch):
     prod = json.loads((out / "product.json").read_text())
     qa = json.loads((out / "qa_report.json").read_text())
     assert len(t) == 12 and qa["checks"]["status"] == "PASS"
-    assert "livability_score" not in t and not [c for c in t if c.endswith("_score")]
-    assert qa["stats"]["risk_class_counts"] == {"unknown": 12}
+    assert "livability_score" in t and "lst_mean_c_score" in t and "pop_total_score" not in t
+    assert sum(qa["stats"]["risk_class_counts"].values()) == 12
     assert prod["source_run_ids"] == {"master_table": "20261128T113713728Z-0464"}
-    assert set(prod["approval_status"].values()) == {"draft"}
+    assert set(prod["approval_status"].values()) == {"approved"} and prod["methodology_status"] == "approved"
     assert set(prod["risk_class_colors"]) == set(build_risk.sc.RISK_CLASSES) and qa["run_mode"] == "sample"
     files, prev, skip = publish_m4.plan(out, [], supersede=False)
     assert skip is None and prev is None

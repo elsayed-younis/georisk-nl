@@ -1,10 +1,11 @@
 # M4 — Model Card: GeoRisk-NL livability & risk indicators
 
-Owner: M4 · Contract: `docs/SCHEMA.md` §4 (v1.1) · Code: `src/m4_risk/` · Stage: Golden Tile sample (prod-ready code) · **Status: DRAFT**
+Owner: M4 · Contract: `docs/SCHEMA.md` §4 (v1.1) · Code: `src/m4_risk/` · Stage: Golden Tile sample (prod-ready code) · **Status: APPROVED (M0, 2026-12-03)**
 
-> **Nothing in this model is approved.** Polarity and interpretation rules are M4 *proposals* awaiting the analyst
-> (M4) + M0 decision (ADR-013). Until the methodology is approved (ADR-014), the published table carries raw values
-> and completeness only: **no `<id>_score`, no `livability_score`, every `risk_class` = `unknown`.**
+> Polarity and interpretation rules were proposed by M4 and **approved by M0 on 2026-12-03** (ADR-013), together with
+> the weights and thresholds (ADR-014). The table therefore carries `<id>_score` for the 12 scored indicators,
+> `livability_score` and `risk_class`. Any change to `config/scoring.yaml` changes `model_version` and needs a new
+> approval round.
 
 ## 1. Purpose and intended use
 
@@ -27,24 +28,27 @@ SHA-256 against the run manifest.
 
 ## 3. Output — `gold/risk/final_livability_table` (SCHEMA 4.1)
 
-| Column | Now (draft) | Once approved |
-|---|---|---|
-| `h3_id` | ✓ | ✓ |
-| `<id>_value` | ✓ master column as float32, NaN kept | ✓ |
-| `<id>_completeness` | ✓ 0..1 | ✓ |
-| `<id>_score` | **absent** | only for indicators with `approval_status: approved` and polarity ≠ `context` |
-| `livability_score` | **absent** | only when `weights.yaml` `methodology_status: approved` and every weighted indicator is approved |
-| `risk_class` | `unknown` everywhere | `low`/`moderate`/`elevated`/`high`/`unknown` from `thresholds.yaml` |
-| `scaling_params` | ✓ JSON (p1, p99, min, max, n) per non-context indicator | ✓ |
-| `model_version` | ✓ `sha256(config/scoring.yaml)[:16]` | ✓ |
+| Column | Rule |
+|---|---|
+| `h3_id` | PK, = master table |
+| `<id>_value` | master column as float32, NaN kept (19 indicators) |
+| `<id>_completeness` | 0..1 (19 indicators) |
+| `<id>_score` | 0..1, 1 = best; only approved indicators with polarity ≠ `context` (12) |
+| `livability_score` | weighted mean of the scores present (only while the methodology is approved) |
+| `risk_class` | `low`/`moderate`/`elevated`/`high`/`unknown` from `thresholds.yaml` |
+| `scaling_params` | JSON (p1, p99, min, max, n) per non-context indicator |
+| `model_version` | `sha256(config/scoring.yaml)[:16]` |
 
-`product.json` also carries, for M5: `indicator_units`, `polarity_proposed`, `visualization_rule` per indicator and
-`risk_class_colors` (PROPOSAL, `config/thresholds.yaml`: sequential OrRd — low `#fef0d9`, moderate `#fdcc8a`,
+If any weighted indicator or the methodology goes back to `draft`, the gates in `scoring.py` drop the affected
+`_score` columns and `livability_score`, and every `risk_class` becomes `unknown` (ADR-014).
+
+`product.json` also carries, for M5: `indicator_units`, `polarity`, `visualization_rule` per indicator, the effective
+`weights`, the `thresholds` and `risk_class_colors` (`config/thresholds.yaml`: sequential OrRd — low `#fef0d9`, moderate `#fdcc8a`,
 elevated `#fc8d59`, high `#d7301f`, unknown `#bdbdbd` drawn hatched so missing never reads as low risk).
 
-## 4. Indicators (`config/scoring.yaml`) — polarity and interpretation are PROPOSALS
+## 4. Indicators (`config/scoring.yaml`) — approved
 
-| indicator_id | Domain | Polarity (proposed) | Interpretation (proposed) |
+| indicator_id | Domain | Polarity | Interpretation |
 |---|---|---|---|
 | `lst_mean_c` | heat | higher_is_worse | hotter summer surface = more heat stress (surface, not air) |
 | `imperv_frac` | heat | higher_is_worse | more sealed surface = more heat retention + runoff |
@@ -68,18 +72,18 @@ elevated `#fc8d59`, high `#d7301f`, unknown `#bdbdbd` drawn hatched so missing n
 
 Not indicators: `pop_suppressed_squares`, `area_m2`, `coverage_fraction`, `h3_resolution` (QA / geometry).
 
-### Open decisions (M4 + M0)
-1. Accept the polarity / interpretation table above (ADR-013).
-2. `rain_annual_mm` and `built_ratio`: context or scored?
-3. Keep the screening-only flood indicators (`bluespot_*`, `flow_acc_p90`) in the composite, or show them separately?
-4. Weights (`config/weights.yaml`): proposal = equal across 5 domains, equal within each domain.
-5. Thresholds (`config/thresholds.yaml`): proposal = livability ≥ 0.75 low, ≥ 0.50 moderate, ≥ 0.25 elevated,
-   else high; `unknown` if weighted completeness < 0.7.
-6. Scaling scope: p1/p99 are computed on the Golden Tile now; prod must recompute on the full Randstad (scores are
-   not comparable across scopes).
-7. `risk_class` colours (`config/thresholds.yaml → colors`).
+### Decisions (M0, 2026-12-03 — all M4 proposals accepted)
+1. Polarity / interpretation table above (ADR-013).
+2. `rain_annual_mm`, `built_ratio`, `ndsm_p90`, `mean_height_m`, `building_volume_m3`, `pop_total`, `n_buildings` are context.
+3. Screening-only flood indicators (`bluespot_*`, `flow_acc_p90`) stay in the composite (flood domain).
+4. Weights (`config/weights.yaml`): equal across 5 domains (0.2), equal within each domain.
+5. Thresholds (`config/thresholds.yaml`): livability ≥ 0.75 low, ≥ 0.50 moderate, ≥ 0.25 elevated, else high;
+   `unknown` if weighted completeness < 0.7.
+6. `risk_class` colours (`config/thresholds.yaml → colors`).
+7. Scaling scope: p1/p99 are computed per run (Golden Tile now, full Randstad in prod); scores are not comparable
+   across scopes.
 
-Evidence for these decisions: `report_m4.py` (§8) lists, per indicator, NaN share, completeness, p1/p50/p99, cells
+Evidence used: `report_m4.py` (§9) lists, per indicator, NaN share, completeness, p1/p50/p99, cells
 cut by winsorizing, near-constant / heavy-tail flags and the pairs with |Spearman ρ| ≥ 0.7.
 
 ## 5. Method
@@ -94,22 +98,40 @@ cut by winsorizing, near-constant / heavy-tail flags and the pairs with |Spearma
 5. **Risk class** (approved only): bins on `livability_score`; `unknown` when the score is NaN or the weighted
    completeness is below the threshold.
 
-## 6. Missing data and M3 dependencies
+## 6. Golden Tile results (master run `20261128T113713728Z-0464`, model_version `752b490c50059d10`)
+
+QA PASS · 4116 cells · 55 columns · `livability_score` mean 0.58 (min 0.24, median 0.57, max 0.93), no NaN.
+
+| risk_class | cells |
+|---|---|
+| low | 164 |
+| moderate | 2316 |
+| elevated | 958 |
+| high | 1 |
+| unknown | 677 |
+
+- `unknown` = weighted completeness < 0.7: 671 of the 677 are **uninhabited cells** (`pop_total = 0`), where
+  `pop_share_within_15min` and `green_m2_per_capita` are undefined (weights 0.1 + 0.2 missing).
+- Fixed quarter thresholds put most cells in `moderate`; only 1 cell is `high` on this tile.
+- Correlated pairs (|ρ| ≥ 0.7): imperviousness × NDVI (−0.83), NO₂ × PM2.5 (0.83), LST × NDVI (−0.80),
+  bluespot max × mean (0.76), LST × imperviousness (0.76) — accepted with equal weights.
+
+## 7. Missing data and M3 dependencies
 
 M4 relies only on NaN and `valid_pixel_frac_*`, never on `missing_reason_*` strings, so M3 decision **D5** (rename
 `ring_outside_golden_tile` → `ring_outside_study_area`) does not affect M4. **D1** (green at the AOI edge): edge
 cells get `green_m2_per_capita_completeness = 0` until M3 decides. **D3** (partly-land raster cells): completeness
 is taken directly from `valid_pixel_frac_*`, so whatever M3 decides flows through.
 
-## 7. Limitations
+## 8. Limitations
 
-- Golden Tile only (4116 cells); percentiles and therefore any future scores are relative to this tile.
+- Golden Tile only (4116 cells); percentiles and therefore the scores are relative to this tile.
 - Flood indicators are static DEM screening (no sewers, no rainfall event) — `Screening only` (M2).
 - Air (1 km) and rain (9 km) are much coarser than a res 9 cell; neighbouring cells share values.
 - LST is surface, not air temperature. OSM green completeness varies. CBS suppression makes `pop_total` NaN.
 - Indicators are correlated (e.g. NDVI vs canopy vs imperviousness); equal weighting double-counts vegetation.
 
-## 8. Reproduce
+## 9. Reproduce
 
 ```bash
 .venv/bin/python src/m4_risk/fetch_master.py     # needs AZURE_SAS_GOLD in .env (read only)
@@ -124,14 +146,12 @@ RUN_MODE=prod .venv/bin/python src/m4_risk/build_risk.py
 RUN_MODE=prod .venv/bin/python src/m4_risk/publish_m4.py --upload --confirm-prod   # only after M0's prod go
 ```
 
-### Approving the methodology (after the M4 + M0 decision)
-1. Edit `config/scoring.yaml`: final `polarity` / `interpretation_rule` (drop the `PROPOSAL` prefix), then
-   `approval_status: approved` per accepted indicator; update `proposals_pending`.
-2. `config/weights.yaml` → `methodology_status: approved`; `config/thresholds.yaml` → `status: approved`.
-3. Rebuild: `_score` columns, `livability_score` and real `risk_class` appear; `model_version` changes.
-4. Publish with `--supersede` (new run_id; the draft run stays in the lake untouched).
+### Changing the approved methodology
+1. Edit `config/scoring.yaml` / `weights.yaml` / `thresholds.yaml`; record the decision in `scoring.yaml → decisions`
+   with `approved_by` / `approved_on` (a change without approval: set the status back to `draft`).
+2. Rebuild (`model_version` changes) and publish with `--supersede` (new run_id; earlier runs stay untouched).
 
-## 9. QA (`qa_report.json`)
+## 10. QA (`qa_report.json`)
 
 rows = master rows · `h3_id` unique and equal to the master set · `_score` only for approved indicators ·
 `livability_score` only when the methodology is approved · `risk_class` in the allowed set · completeness in 0..1 ·

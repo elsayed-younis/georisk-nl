@@ -29,7 +29,7 @@ def diagnose(master, scoring):
         iid, v = i["indicator_id"], master[i["indicator_id"]].astype("float64")
         comp = sc.completeness(master, iid)
         p = sc.scaling_params(v)
-        d = {"indicator_id": iid, "unit": i["unit"], "polarity_proposed": i["polarity"], "n": p["n"],
+        d = {"indicator_id": iid, "unit": i["unit"], "polarity": i["polarity"], "n": p["n"],
              "nan": int(v.isna().sum()), "nan_pct": round(100 * float(v.isna().mean()), 2),
              "mean_completeness": round(float(comp.mean()), 4), "cells_completeness_lt_0_5": int((comp < 0.5).sum()),
              "distinct": int(v.nunique()), "min": None, "p1": None, "p50": None, "p99": None, "max": None,
@@ -66,11 +66,11 @@ def markdown(rows, pairs, meta):
     out = [f"# M4 indicator diagnostics ({meta['run_mode']})", "",
            f"Input: master_table run `{meta['master_run_id']}` · {meta['rows']} cells · model_version "
            f"`{meta['model_version']}` · {meta['generated_at'][:19]}Z", "",
-           "Local decision aid, not a gold product. Polarity column = M4 PROPOSAL (ADR-013). No scores (ADR-014).", "",
-           "| indicator | unit | polarity (proposed) | NaN % | mean compl. | p1 | p50 | p99 | max | cut lo/hi | flags |",
+           "Local decision aid, not a gold product (no scores or composite here).", "",
+           "| indicator | unit | polarity | NaN % | mean compl. | p1 | p50 | p99 | max | cut lo/hi | flags |",
            "|---|---|---|---|---|---|---|---|---|---|---|"]
     for d in rows:
-        out.append(f"| `{d['indicator_id']}` | {d['unit']} | {d['polarity_proposed']} | {d['nan_pct']} | "
+        out.append(f"| `{d['indicator_id']}` | {d['unit']} | {d['polarity']} | {d['nan_pct']} | "
                    f"{d['mean_completeness']} | {fmt(d['p1'])} | {fmt(d['p50'])} | {fmt(d['p99'])} | {fmt(d['max'])} | "
                    f"{d['cut_low']}/{d['cut_high']} | {', '.join(d['flags']) or ''} |")
     out += ["", f"## Correlated non-context indicators (|Spearman ρ| ≥ {CORR_FLAG})", ""]

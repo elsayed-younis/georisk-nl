@@ -1,17 +1,18 @@
 # ═══════════════════════════════════════════════════════════
-# M4 composite weights — DRAFT (ADR-014: composite scoring requires approval)
+# M4 composite weights — APPROVED by M0 on 2026-12-03 (ADR-014)
 # ═══════════════════════════════════════════════════════════
-# ⚠ PROPOSAL, NOT FINAL. While methodology_status != approved, build_risk.py does NOT write livability_score and
-#   every risk_class is `unknown`. Approval also needs approval_status: approved on every weighted indicator in
-#   config/scoring.yaml.
+# If methodology_status != approved (or any weighted indicator in config/scoring.yaml is not approved),
+#   build_risk.py does NOT write livability_score and every risk_class is `unknown`.
 #
 # livability_score (once approved) = sum(domain_weight x indicator_weight x score) / sum of the same weights over
 # the indicators present in the cell (NaN indicators drop out and the rest renormalize; never filled with 0).
 # Context indicators (polarity: context) must not appear here.
 #
-# PROPOSAL: equal weight across the 5 domains, equal weight within each domain.
+# Equal weight across the 5 domains, equal weight within each domain.
 
-methodology_status: draft
+methodology_status: approved
+approved_by: M0
+approved_on: "2026-12-03"
 version: v1
 domains:
   heat:

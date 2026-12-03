@@ -48,9 +48,14 @@ def main():
     notes = [
         ("Golden Tile sample" if mode == "sample" else "Randstad prod") + f" ({len(table)} res 9 cells), "
         "one row per master_table cell",
-        f"DRAFT methodology: registry {scoring.get('registry_status')}, weights {weights.get('methodology_status')}, "
-        f"thresholds {thresholds.get('status')} - polarity and interpretation_rule are M4 proposals pending "
-        "analyst + M0 decision (ADR-013)",
+        (f"APPROVED methodology (by {scoring.get('approved_by')} on {scoring.get('approved_on')}): "
+         if info["composite_approved"] else "DRAFT methodology: ")
+        + f"registry {scoring.get('registry_status')}, weights {weights.get('methodology_status')}, "
+        f"thresholds {thresholds.get('status')}; polarity and interpretation_rule are analyst-owned (ADR-013)",
+        "<id>_score (0..1, 1 = best) only for approved non-context indicators; livability_score = weighted mean of "
+        "the scores present in the cell (weights renormalized over present scores, NaN never 0); risk_class from "
+        "config/thresholds.yaml, unknown if livability is NaN or weighted completeness < min (ADR-014)"
+        if info["composite_approved"] else
         "no <id>_score column while approval_status != approved; no livability_score column until the methodology "
         "is approved (ADR-014); risk_class = unknown for every cell until then",
         "<id>_value = master_table column as float32, NaN preserved (no fillna(0))",
@@ -69,7 +74,8 @@ def main():
         "model_version": mv, "registry_version": scoring.get("registry_version"),
         "methodology_status": weights.get("methodology_status"), "approval_status": status,
         "indicator_units": {i: inds[i]["unit"] for i in inds},
-        "polarity_proposed": {i: inds[i]["polarity"] for i in inds},
+        "polarity": {i: inds[i]["polarity"] for i in inds},
+        "weights": sc.flat_weights(weights), "thresholds": thresholds["livability_min"],
         "risk_class_colors": thresholds["colors"], "visualization_rule": {i: inds[i]["visualization_rule"] for i in inds},
         "source_run_ids": {"master_table": source["run_id"]},
         "upstream_source_run_ids": master_meta.get("source_run_ids"),

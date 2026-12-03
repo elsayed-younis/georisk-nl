@@ -1,22 +1,21 @@
 # ═══════════════════════════════════════════════════════════
-# M4 risk_class thresholds — DRAFT (ADR-014)
+# M4 risk_class thresholds — APPROVED by M0 on 2026-12-03 (ADR-014)
 # ═══════════════════════════════════════════════════════════
-# ⚠ PROPOSAL, NOT FINAL. Applied only when weights.yaml methodology_status = approved; until then every cell is
-#   risk_class = unknown. risk_class is read from livability_score (0..1, 1 = best), so LOW risk = HIGH livability.
+# Applied only when weights.yaml methodology_status = approved; otherwise every cell is risk_class = unknown. risk_class is read from livability_score (0..1, 1 = best), so LOW risk = HIGH livability.
 #
 # A cell is `unknown` when livability_score is NaN or its weighted completeness is below min_weighted_completeness
 # (weighted mean of <id>_completeness with the weights.yaml weights; NaN never becomes 0 risk).
 # Bins are lower-inclusive: livability >= low -> low; >= moderate -> moderate; >= elevated -> elevated; else high.
 
-status: draft
+status: approved
 version: v1
 classes: [low, moderate, elevated, high, unknown]
-livability_min:          # PROPOSAL: fixed quarters of the 0..1 scale
+livability_min:          # fixed quarters of the 0..1 scale
   low: 0.75
   moderate: 0.50
   elevated: 0.25
-min_weighted_completeness: 0.7   # PROPOSAL
-colors:                  # PROPOSAL, for M5 maps/dashboards (charter: colors come from M4)
+min_weighted_completeness: 0.7
+colors:                  # for M5 maps/dashboards (charter: colors come from M4)
   # sequential single-hue (ColorBrewer OrRd 4): ordered, colour-blind safe, prints in greyscale
   low: "#fef0d9"
   moderate: "#fdcc8a"
