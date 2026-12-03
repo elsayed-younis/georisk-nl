@@ -1,0 +1,299 @@
+# ═══════════════════════════════════════════════════════════
+# M4 indicator registry (SCHEMA §4.2) — APPROVED
+# ═══════════════════════════════════════════════════════════
+# One entry per indicator built from gold/master/master_table (SCHEMA §3.1). indicator_id = master column name,
+# so gold/risk/final_livability_table carries <indicator_id>_value / _completeness / _score (scored indicators).
+#
+# polarity and interpretation_rule are analyst-owned (ADR-013): proposed by M4, approved by M0 on 2026-12-03
+# together with config/weights.yaml and config/thresholds.yaml (ADR-014). Any change = new approval round.
+#
+# polarity:  higher_is_better | higher_is_worse | context   (context = carried as _value, never scored or weighted)
+# approval_status:  draft | under_review | approved | rejected
+# Score convention: 0..1, 1 = best livability. Winsorize (p1, p99) -> MinMax -> flip if higher_is_worse.
+#   model_version = sha256(this file)[:16], so ANY edit here changes the model version.
+
+registry_version: v1
+registry_status: approved
+approved_by: M0
+approved_on: "2026-12-03"
+decisions:                 # M0 decisions on the M4 proposals (PR #18 review, 2026-12-03)
+  - "polarity approved as proposed: higher LST / NO2 / PM2.5 / imperviousness / hospital distance = worse; higher NDVI / canopy / green = better"
+  - "context only (not scored): rain_annual_mm (915-957 mm, negligible spatial variance), built_ratio, ndsm_p90, mean_height_m, building_volume_m3, pop_total, n_buildings"
+  - "flood indicators (bluespot_max_m, bluespot_mean_m, flow_acc_p90) in the flood domain and the composite; flood_domain_score exposed, labelled 'pluvial screening proxy (not hydrodynamic)'"
+  - "weights: equal across 5 domains (0.2); NO2 and PM2.5 averaged in Air; NDVI in Green (not paired with imperviousness in Heat)"
+  - "risk_class thresholds approved for v1 (livability 0..1, higher = better); class distribution reported in docs/MODEL_CARD.md"
+  - "publish only the scored table, after PR #18 is approved (no draft runs: the lake has no Delete)"
+
+indicators:
+  # ── heat ────────────────────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: lst_mean_c
+    name: Summer land surface temperature
+    unit: "°C"
+    source_ids: [gold/master/master_table, silver/rasters/lst_c]
+    calculation_method: "master_table.lst_mean_c: mean of 30 m Landsat summer LST pixels whose centre lies in the cell (M3)"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "hotter summer surface = more heat stress; surface, not air temperature"
+    polarity: higher_is_worse
+    visualization_rule: "sequential yellow->red, red = hotter; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_lst_mean_c (0 where NaN)"
+    limitations: "satellite surface temperature of clear-sky summer scenes 2022-2026; differs from felt air temperature"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: imperv_frac
+    name: Impervious surface fraction
+    unit: "0..1"
+    source_ids: [gold/master/master_table, silver/rasters/imperviousness]
+    calculation_method: "master_table.imperv_frac: coverage-weighted mean of CLMS HRL IMD 2024 10 m (%/100)"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "more sealed surface = more heat retention and more surface runoff"
+    polarity: higher_is_worse
+    visualization_rule: "sequential light->dark grey, dark = more sealed; NaN = hatched"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_imperv_frac (0 where NaN)"
+    limitations: "Copernicus 10 m product; small gardens and narrow streets are mixed pixels"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: ndvi_mean
+    name: Mean vegetation index (NDVI)
+    unit: index (-1..1)
+    source_ids: [gold/master/master_table, silver/rasters/ndvi]
+    calculation_method: "master_table.ndvi_mean: coverage-weighted mean of Sentinel-2 summer NDVI 10 m"
+    transformation: "winsorize p1/p99 -> minmax 0..1 (higher_is_better); score only when approved"
+    interpretation_rule: "more vegetation = more cooling and green amenity"
+    polarity: higher_is_better
+    visualization_rule: "sequential light->dark green, green = more vegetation; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_ndvi_mean (0 where NaN)"
+    limitations: "water has negative NDVI and lowers the mean in waterside cells; private gardens count as green; weighted in the Green domain (rho -0.83 with imperv_frac, so never paired with it)"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: canopy_fraction
+    name: Tree canopy fraction (non-building area)
+    unit: "0..1"
+    source_ids: [gold/master/master_table, silver/rasters/canopy_fraction, silver/vector/buildings]
+    calculation_method: "master_table.canopy_fraction: coverage-weighted mean of canopy 10 m, pixels whose centre lies in an M1 building excluded"
+    transformation: "winsorize p1/p99 -> minmax 0..1 (higher_is_better); score only when approved"
+    interpretation_rule: "more tree canopy = more shade and cooling"
+    polarity: higher_is_better
+    visualization_rule: "sequential light->dark green; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_canopy_fraction (0 where NaN; computed on non-building area)"
+    limitations: "fraction of the non-building area, not of the whole cell"
+    approval_status: approved
+    version: v1
+
+  # ── green ───────────────────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: green_m2_per_capita
+    name: Public green space per resident (k=1 ring)
+    unit: "m²/person"
+    source_ids: [gold/master/master_table, silver/vector/green_public, silver/vector/population_100m]
+    calculation_method: "master_table.green_m2_per_capita: dissolved OSM public green area in the 7-cell ring / ring population"
+    transformation: "winsorize p1/p99 -> minmax 0..1 (higher_is_better); score only when approved"
+    interpretation_rule: "more public green per resident = better access to green space"
+    polarity: higher_is_better
+    visualization_rule: "sequential light->dark green; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = 1 if value present else 0 (ring outside study area, suppressed or <1 resident -> 0)"
+    limitations: "OSM completeness varies; heavy-tailed in sparsely populated rings (winsorizing caps it); NaN at the AOI edge (M3 D1 open)"
+    approval_status: approved
+    version: v1
+
+  # ── flood / water (screening) ───────────────────────────────────────────────────────────────────────────
+  - indicator_id: bluespot_max_m
+    name: Maximum bluespot depth
+    unit: m
+    source_ids: [gold/master/master_table, silver/rasters/bluespot_depth]
+    calculation_method: "master_table.bluespot_max_m: max depth of AHN depressions (>= 2 cm, <= 1 ha filter) touching the cell"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "deeper local depression = more pluvial ponding potential. Screening only"
+    polarity: higher_is_worse
+    visualization_rule: "sequential light->dark blue, dark = deeper; 0 = white (no depression); NaN = grey"
+    missing_data_policy: "NaN kept (no fillna); 0 is a genuine zero (no depression); completeness = valid_pixel_frac_bluespot_max_m"
+    limitations: "pluvial screening proxy (not hydrodynamic): static DEM fill, no sewer capacity, no rainfall event (M2: Screening only)"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: bluespot_mean_m
+    name: Mean bluespot depth
+    unit: m
+    source_ids: [gold/master/master_table, silver/rasters/bluespot_depth]
+    calculation_method: "master_table.bluespot_mean_m: coverage-weighted mean depth over valid pixels"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "deeper average ponding over the cell = more pluvial exposure. Screening only"
+    polarity: higher_is_worse
+    visualization_rule: "sequential light->dark blue; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_bluespot_mean_m"
+    limitations: "pluvial screening proxy (not hydrodynamic), M2: Screening only; correlated with bluespot_max_m (rho 0.76), weight split within the flood domain"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: flow_acc_p90
+    name: Flow accumulation (p90)
+    unit: "m²"
+    source_ids: [gold/master/master_table, silver/rasters/flow_acc]
+    calculation_method: "master_table.flow_acc_p90: 90th percentile of 5 m upstream contributing area"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "more upstream flow concentrating in the cell = more runoff exposure. Screening only"
+    polarity: higher_is_worse
+    visualization_rule: "sequential light->dark blue on log scale; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_flow_acc_p90"
+    limitations: "pluvial screening proxy (not hydrodynamic), M2: Screening only: unfiltered DEM flow, ignores sewers and culverts; heavy-tailed"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: rain_annual_mm
+    name: Annual precipitation
+    unit: mm/year
+    source_ids: [gold/master/master_table, silver/rasters/rain_annual_mm]
+    calculation_method: "master_table.rain_annual_mm: ERA5-Land 9 km annual mean 2022-2025, all_touched"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; 9 km pixels are ~constant across the Golden Tile and cannot rank cells"
+    polarity: context
+    visualization_rule: "sequential light->dark blue, legend in mm/year; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_rain_annual_mm"
+    limitations: "9 km reanalysis; no intra-city variation"
+    approval_status: approved
+    version: v1
+
+  # ── air ─────────────────────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: no2_ugm3
+    name: Annual mean NO₂
+    unit: "µg/m³"
+    source_ids: [gold/master/master_table, silver/rasters/air_no2]
+    calculation_method: "master_table.no2_ugm3: RIVM GCN 1 km, all_touched, coverage-weighted mean"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "higher NO₂ = worse air quality (traffic exposure)"
+    polarity: higher_is_worse
+    visualization_rule: "sequential yellow->purple, purple = higher; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_no2_ugm3"
+    limitations: "1 km model grid: neighbouring res 9 cells share values; no street-canyon detail"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: pm25_ugm3
+    name: Annual mean PM2.5
+    unit: "µg/m³"
+    source_ids: [gold/master/master_table, silver/rasters/air_pm25]
+    calculation_method: "master_table.pm25_ugm3: RIVM GCN 1 km, all_touched, coverage-weighted mean"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "higher PM2.5 = worse air quality"
+    polarity: higher_is_worse
+    visualization_rule: "sequential yellow->purple, purple = higher; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_pm25_ugm3"
+    limitations: "1 km model grid; small range across a tile (MinMax stretches small differences)"
+    approval_status: approved
+    version: v1
+
+  # ── access ──────────────────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: svc_hospital_m
+    name: Drive distance to nearest hospital
+    unit: m
+    source_ids: [gold/master/master_table, silver/vector/services, silver/network/road_graph]
+    calculation_method: "master_table.svc_hospital_m: centroid snap + shortest drive-network distance to the nearest hospital"
+    transformation: "winsorize p1/p99 -> minmax 0..1 -> 1 - x (higher_is_worse); score only when approved"
+    interpretation_rule: "longer drive distance to a hospital = worse emergency access"
+    polarity: higher_is_worse
+    visualization_rule: "sequential light->dark orange, dark = farther; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = 1 if value present else 0 (no road within 1 km / no path)"
+    limitations: "distance, not travel time; hospitals outside the tile buffer are not seen (edge effect)"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: pop_share_within_15min
+    name: Population share within 15 min drive of a hospital
+    unit: "0..1"
+    source_ids: [gold/master/master_table, silver/access/hospital_drive, silver/vector/population_100m]
+    calculation_method: "master_table.pop_share_within_15min: population-weighted share of CBS squares with within_15min = true"
+    transformation: "winsorize p1/p99 -> minmax 0..1 (higher_is_better); score only when approved"
+    interpretation_rule: "larger share of residents within 15 min of a hospital = better access"
+    polarity: higher_is_better
+    visualization_rule: "sequential light->dark teal; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = 1 if value present else 0 (no published population -> 0)"
+    limitations: "free-flow drive times; mostly 1.0 in a dense tile (low spread)"
+    approval_status: approved
+    version: v1
+
+  # ── built form (context) ────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: built_ratio
+    name: Building footprint ratio
+    unit: "0..1"
+    source_ids: [gold/master/master_table, silver/vector/buildings]
+    calculation_method: "master_table.built_ratio: footprint area intersecting the cell / cell area"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; density is neither good nor bad for livability on its own"
+    polarity: context
+    visualization_rule: "sequential light->dark grey; NaN = hatched"
+    missing_data_policy: "NaN kept (no fillna); completeness = 1 if value present else 0"
+    limitations: "3D BAG footprints; edge cells may be under-covered (M3 notes)"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: ndsm_p90
+    name: Surface object height (p90)
+    unit: m
+    source_ids: [gold/master/master_table, silver/rasters/ndsm]
+    calculation_method: "master_table.ndsm_p90: 90th percentile of AHN nDSM 5 m"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; mixes trees and buildings, no clear direction"
+    polarity: context
+    visualization_rule: "sequential light->dark brown, legend in m; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_ndsm_p90"
+    limitations: "trees and buildings not separated"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: mean_height_m
+    name: Mean building height
+    unit: m
+    source_ids: [gold/master/master_table, silver/vector/buildings]
+    calculation_method: "master_table.mean_height_m: unweighted mean height_m of buildings (centroid rule)"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; no livability direction"
+    polarity: context
+    visualization_rule: "sequential light->dark brown, legend in m; no buildings = NaN = grey"
+    missing_data_policy: "NaN kept (no fillna); completeness = 1 if value present else 0 (no buildings -> 0)"
+    limitations: "representative LOD1.3 height (M1 notes); unweighted by footprint"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: building_volume_m3
+    name: Building volume
+    unit: "m³"
+    source_ids: [gold/master/master_table, silver/vector/buildings]
+    calculation_method: "master_table.building_volume_m3: sum footprint_m2 x height_m (centroid rule)"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; exposure / urban mass, no livability direction"
+    polarity: context
+    visualization_rule: "sequential light->dark brown on log scale; NaN = grey #bdbdbd"
+    missing_data_policy: "NaN kept (no fillna); 0 = genuinely no building; completeness = 1 if value present else 0"
+    limitations: "centroid rule: large buildings counted wholly in one cell"
+    approval_status: approved
+    version: v1
+
+  # ── exposure (context) ──────────────────────────────────────────────────────────────────────────────────
+  - indicator_id: pop_total
+    name: Resident population
+    unit: persons
+    source_ids: [gold/master/master_table, silver/vector/population_100m]
+    calculation_method: "master_table.pop_total: area-weighted CBS 100 m squares 2024; NaN if all squares suppressed"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; exposure (how many people a risk affects), not livability"
+    polarity: context
+    visualization_rule: "sequential light->dark purple; NaN (suppressed) = hatched, distinct from 0"
+    missing_data_policy: "NaN kept (no fillna); 0 = no inhabited CBS square; completeness = 1 if value present else 0"
+    limitations: "CBS suppression (<5 inhabitants) -> NaN, partial suppression lowers the sum (see pop_suppressed_squares)"
+    approval_status: approved
+    version: v1
+
+  - indicator_id: n_buildings
+    name: Number of buildings
+    unit: n
+    source_ids: [gold/master/master_table, silver/vector/buildings]
+    calculation_method: "master_table.n_buildings: buildings whose centroid falls in the cell"
+    transformation: "none (context, not scored)"
+    interpretation_rule: "context only; exposure count"
+    polarity: context
+    visualization_rule: "sequential light->dark grey; 0 = white"
+    missing_data_policy: "never NaN in master (0 = genuinely no building); completeness = 1"
+    limitations: "centroid rule"
+    approval_status: approved
+    version: v1

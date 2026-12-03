@@ -1,0 +1,41 @@
+# ═══════════════════════════════════════════════════════════
+# M4 composite weights — APPROVED by M0 on 2026-12-03 (ADR-014)
+# ═══════════════════════════════════════════════════════════
+# If methodology_status != approved (or any weighted indicator in config/scoring.yaml is not approved),
+#   build_risk.py does NOT write livability_score / <domain>_domain_score and every risk_class is `unknown`.
+#
+# livability_score = sum(domain_weight x indicator_weight x score) / sum of the same weights over the indicators
+# present in the cell (NaN indicators drop out and the rest renormalize; never filled with 0).
+# Context indicators (polarity: context) must not appear here.
+#
+# M0 decisions (2026-12-03):
+#   * equal weight across the 5 domains (0.2 each) for v1 interpretability
+#   * collinearity handled inside domains: NO2 and PM2.5 averaged in Air (rho 0.83); NDVI moved to Green so it is
+#     never paired with imperviousness (rho -0.83) in one domain; imperviousness stays in Heat
+#   * flood (screening) stays in the composite AND is exposed as flood_domain_score with the label below
+
+methodology_status: approved
+approved_by: M0
+approved_on: "2026-12-03"
+version: v1
+domains:
+  heat:
+    weight: 0.2
+    indicators: {lst_mean_c: 0.3333, imperv_frac: 0.3333, canopy_fraction: 0.3334}
+  flood:
+    weight: 0.2
+    indicators: {bluespot_max_m: 0.3333, bluespot_mean_m: 0.3333, flow_acc_p90: 0.3334}
+  air:
+    weight: 0.2
+    indicators: {no2_ugm3: 0.5, pm25_ugm3: 0.5}
+  access:
+    weight: 0.2
+    indicators: {svc_hospital_m: 0.5, pop_share_within_15min: 0.5}
+  green:
+    weight: 0.2
+    indicators: {ndvi_mean: 0.5, green_m2_per_capita: 0.5}
+
+# standalone domain sub-scores written as <domain>_domain_score (0..1, 1 = best): weighted mean of the domain's
+# scores present in the cell. Label goes to product.json -> column_labels and to docs/MODEL_CARD.md.
+domain_scores:
+  flood: "pluvial screening proxy (not hydrodynamic)"
