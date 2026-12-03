@@ -25,9 +25,9 @@ The aggregation rules do not change. Prod changes only *which cells* are process
 |---|---|---|
 | `build_cells.py` | cells = `golden_cells_res9()` (hard-coded) | **done (step 1):** `m3_utils.universe()` by `RUN_MODE`: Golden Tile, or `aoi_cells(randstad_land)` checked against `randstad_tiles.yaml` |
 | `zonal.read()` | loads a whole raster into memory | **done (step 2):** `read(path, bounds=...)` reads the pixel window (tile bbox + 1 pixel margin). The `ndsm` / `flow_acc` / `bluespot` mosaics are ~1,058 M px at 5 m, ~4.2 GB uncompressed each (M2 §6), so they can't be loaded whole |
-| `load_inputs()` | loads every vector whole | buildings, population and green read **per tile** through a spatial index (bbox of tile cells + buffer); the road graph is loaded once |
-| `hospital_distance()` | Dijkstra inside `compute()` (per tile) | **one global** multi-source Dijkstra (node → metres), then a lookup per tile. The result is the same and it runs once instead of 76 times |
-| `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | pass 1 computes `pop_total` for **all** cells first; pass 2 reads neighbours from it. Edge rule: see decision D1 |
+| `load_inputs()` | loads every vector whole | **done (step 3):** `load_vectors()` reads vectors once (no rasters); `tile_inputs()` subsets population and buildings by the cells' bbox, green by bbox + 1 km, canopy-mask buildings by the raster window |
+| `hospital_distance()` | Dijkstra inside `compute()` (per tile) | **done (step 3):** `hospital_network()` runs one multi-source Dijkstra for all tiles; `hospital_distance()` only looks it up |
+| `green_per_capita()` | ring outside the universe → NaN `ring_outside_golden_tile` | **done (step 3):** pass 1 computes `pop_total` for all cells (tile by tile); pass 2 reads neighbours from it. Edge rule still open: decision D1 |
 | `fetch_inputs.py` | rasters always `run_mode="sample"`; one `run_id` per input | **done (step 1):** `config/m3_inputs.yaml` → `prod:` section; prefix from each pin's `run_mode`; no local fallback in prod |
 | `publish_m3.py` | `run_mode="sample"` hard-coded | `RUN_MODE=prod` **plus** a hand-typed `--confirm-prod` (same rule as M1 and M2). The default stays sample |
 | `notes` / QA strings | "Golden Tile", "4116" | built from the run (cell count, tile count, mode) |
@@ -122,7 +122,7 @@ Everything up to step 5 can be built and tested **now on the Golden Tile sample 
 |---|---|---|
 | 1 | `RUN_MODE` in `m3_utils`; cell universe (golden / randstad); `m3_inputs.yaml` `prod:` section; mode-aware fetch prefix; `build_master` / `publish_m3` refuse prod until steps 3 / 5 | **done**: `tests/test_m3_mode.py`; sample `h3_cells` byte-identical to `dev` on a synthetic AOI |
 | 2 | Windowed raster reads in `zonal.py` + window-snapping test | **done**: `zonal.read(path, bounds=...)`; `tests/test_m3_window.py` (same stats as the whole raster in all 3 modes, with the building mask, coarse pixels, raster edges) |
-| 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | Driver regression (§4) passes on the Golden Tile |
+| 3 | Tile driver: pass 1 population, global Dijkstra, per-tile vectors, resumable tile parquets | **done in code**: `build_master.run_tiles()` / `tile_inputs()`; the sample tiled check now runs this driver; `tests/test_m3_driver.py` (169 real cells over 3 tiles, synthetic inputs: driver == monolithic, cache reuse and invalidation, ring/mask subsets). **Still to run** on the real Golden Tile inputs (needs `.env`) |
 | 4 | Prod QA (§4) and mode-driven `notes` | `qa_report.json` has every §4 check |
 | 5 | `RUN_MODE=prod publish_m3.py --confirm-prod` (dry run only) | the dry run prints `gold/master/...`, refuses without the flag |
 | 6 | Dry run on 2 real tiles (one coastal, one inland) when M1/M2 prod inputs exist; measure RAM and time | numbers replace the estimates in §5 |

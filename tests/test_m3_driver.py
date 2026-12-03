@@ -1,0 +1,181 @@
+"""Tile driver (prod design step 3): run_tiles() on synthetic inputs over 169 real res 9 cells spread across 3 res 5
+tiles must give the same master table and building map as compute() on all cells at once (tiled == monolithic),
+and a second run must read every tile back from the cache with the same result."""
+import sys
+from pathlib import Path
+
+import geopandas as gpd
+import h3
+import networkx as nx
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+from affine import Affine
+from shapely.geometry import Point, box
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "m3_fusion"))
+import build_master as bm  # noqa: E402
+from m3_utils import cells_gdf  # noqa: E402
+
+ND = -9999.0
+CENTRE = "89196908867ffff"     # Golden Tile cell; its k=7 disk (169 cells) spans 3 res 5 tiles
+
+
+def write_tif(path, arr, res, left, top):
+    with rasterio.open(path, "w", driver="GTiff", width=arr.shape[1], height=arr.shape[0], count=1,
+                       dtype="float32", crs="EPSG:28992", nodata=ND,
+                       transform=Affine(res, 0, left, 0, -res, top)) as ds:
+        ds.write(arr.astype("float32"), 1)
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    rng = np.random.default_rng(42)
+    tmp = tmp_path_factory.mktemp("m3drv")
+    ids = sorted(h3.grid_disk(CENTRE, 7))
+    cells = cells_gdf(ids)
+    cells["area_m2"] = cells.geometry.area
+    cells["coverage_fraction"] = np.float32(1.0)
+    minx, miny, maxx, maxy = cells.total_bounds
+    x0, y0 = np.floor(minx / 100) * 100 - 500, np.floor(miny / 100) * 100 - 500
+    x1, y1 = np.ceil(maxx / 100) * 100 + 500, np.ceil(maxy / 100) * 100 + 500
+
+    # CBS-like 100 m squares, ~8 % suppressed, some empty land
+    sq = [box(x, y, x + 100, y + 100) for x in np.arange(x0, x1, 100) for y in np.arange(y0, y1, 100)]
+    keep = rng.random(len(sq)) < 0.7
+    sq = [g for g, k in zip(sq, keep) if k]
+    supp = rng.random(len(sq)) < 0.08
+    # every square touching one cell (and its surroundings) suppressed -> that cell's pop_total is NaN
+    hole = cells_gdf([h3.grid_disk(CENTRE, 3)[0]]).geometry.iloc[0].buffer(150)
+    supp |= np.array([g.intersects(hole) for g in sq])
+    pop = gpd.GeoDataFrame({"grid_id": [f"g{i}" for i in range(len(sq))],
+                            "aantal_inwoners": np.where(supp, -99997, rng.integers(5, 200, len(sq))),
+                            "pop_status": np.where(supp, "suppressed", "published")}, geometry=sq, crs=28992)
+    acc = pd.DataFrame({"grid_id": pop["grid_id"], "within_15min": rng.random(len(pop)) < 0.6})
+
+    # buildings: small boxes, some crossing cell and tile edges, some heights missing
+    n = 1500
+    bx, by = rng.uniform(x0, x1, n), rng.uniform(y0, y1, n)
+    w, h = rng.uniform(6, 40, n), rng.uniform(6, 40, n)
+    bld = gpd.GeoDataFrame({"identificatie": [f"NL.IMBAG.Pand.{i:06d}" for i in range(n)],
+                            "footprint_m2": w * h, "height_m": np.where(rng.random(n) < 0.05, np.nan,
+                                                                        rng.uniform(3, 40, n))},
+                           geometry=[box(a, b, a + c, b + d) for a, b, c, d in zip(bx, by, w, h)], crs=28992)
+
+    # green: overlapping blobs, some large enough to span several cells and tiles
+    gx, gy = rng.uniform(x0, x1, 60), rng.uniform(y0, y1, 60)
+    green = gpd.GeoDataFrame(geometry=[Point(a, b).buffer(r) for a, b, r in
+                                       zip(gx, gy, rng.uniform(30, 600, 60))], crs=28992)
+
+    # drive network: 200 m grid with a few missing edges; 2 hospitals + other services
+    G = nx.MultiDiGraph(crs="EPSG:28992")
+    xs, ys = np.arange(x0, x1, 200), np.arange(y0, y1, 200)
+    for i, x in enumerate(xs):
+        for j, y in enumerate(ys):
+            G.add_node((i, j), x=float(x), y=float(y))
+    for i in range(len(xs)):
+        for j in range(len(ys)):
+            for di, dj in ((1, 0), (0, 1)):
+                if i + di < len(xs) and j + dj < len(ys) and rng.random() > 0.05:
+                    for a, b in (((i, j), (i + di, j + dj)), ((i + di, j + dj), (i, j))):
+                        G.add_edge(a, b, length_m=str(200.0 * rng.uniform(1.0, 1.3)))
+    G = nx.convert_node_labels_to_integers(G)
+    svc = gpd.GeoDataFrame({"service_type": ["hospital", "hospital", "school", "gp"]},
+                           geometry=[Point(x0 + 700, y0 + 900), Point(x1 - 1300, y1 - 600),
+                                     Point(x0 + 2000, y0 + 2000), Point(x1 - 900, y0 + 1500)], crs=28992)
+
+    # rasters: fine 10 m (origin off the 100 m grid), coarse 1000 m and 9000 m
+    paths = {}
+    fx0, fy1 = x0 + 3, y1 + 7
+    fw, fh = int((x1 - x0) / 10), int((y1 - y0) / 10)
+    for r, (scale, off) in {"ndvi": (0.3, 0.3), "lst_c": (6, 28), "bluespot_depth": (0.2, 0.1),
+                            "flow_acc": (500, 900), "ndsm": (5, 6), "canopy_fraction": (0.3, 0.4),
+                            "imperviousness": (30, 50)}.items():
+        a = rng.normal(off, scale, (fh, fw))
+        a[rng.random(a.shape) < 0.05] = ND
+        a[: fh // 9, : fw // 7] = ND                             # a NoData block
+        paths[r] = tmp / f"{r}.tif"
+        write_tif(paths[r], a, 10.0, fx0, fy1)
+    for r, res in {"air_no2": 1000.0, "air_pm25": 1000.0, "rain_annual_mm": 9000.0}.items():
+        cw, ch = int(np.ceil((x1 - x0) / res)) + 1, int(np.ceil((y1 - y0) / res)) + 1
+        paths[r] = tmp / f"{r}.tif"
+        write_tif(paths[r], rng.uniform(5, 900, (ch, cw)), res, x0 - 250, y1 + 250)
+
+    inp = dict(missing_inputs=[], rasters_present=sorted(paths), cells=cells, pop=pop, bld=bld, green=green,
+               svc=svc, acc=acc, G=G)
+    return inp, paths, tmp
+
+
+@pytest.fixture
+def driver_world(world, monkeypatch):
+    inp, paths, tmp = world
+    monkeypatch.setattr(bm, "raster_path", lambda r: paths[r])
+    return dict(inp), tmp
+
+
+def monolithic(inp, run_ids):
+    cells = inp["cells"]
+    universe = set(cells["h3_id"])
+    one = {**inp, "rasters": {r: bm.zonal.read(bm.raster_path(r)) for r in inp["rasters_present"]}}
+    one["pop_total_all"] = bm.population(cells, inp["pop"], inp["acc"])[0]["pop_total"]
+    df, bmap = bm.compute(cells, one, universe)
+    return bm.finalize(df, run_ids), bmap.sort_values("identificatie").reset_index(drop=True)
+
+
+def test_cells_span_several_tiles(driver_world):
+    inp, _ = driver_world
+    assert len({h3.cell_to_parent(c, 5) for c in inp["cells"]["h3_id"]}) == 3
+
+
+def test_tiled_equals_monolithic_and_cache(driver_world):
+    inp, tmp = driver_world
+    run_ids = {"buildings": "test-run"}
+    mono, mono_bmap = monolithic(inp, run_ids)
+    universe = set(inp["cells"]["h3_id"])
+    lines = []
+    tiled, bmap = bm.run_tiles(inp, inp["cells"], universe, run_ids, work=tmp / "tiles", log=lines.append)
+    pd.testing.assert_frame_equal(tiled, mono, check_exact=False, rtol=1e-6)
+    pd.testing.assert_frame_equal(bmap, mono_bmap)
+    assert all("computed" in s for s in lines) and len(lines) == 3
+
+    # the fixture must exercise the hard cases, otherwise equality proves little
+    assert mono["pop_total"].isna().any() and (mono["pop_suppressed_squares"] > 0).any()
+    assert mono["green_m2_per_capita"].notna().sum() > 20
+    assert mono["svc_hospital_m"].notna().all()
+    assert mono["canopy_fraction"].notna().all() and (mono["valid_pixel_frac_ndvi_mean"] < 1).any()
+    assert len(bmap) > 500
+
+    lines.clear()
+    again, bmap2 = bm.run_tiles(inp, inp["cells"], universe, run_ids, work=tmp / "tiles", log=lines.append)
+    assert all("cached" in s for s in lines)
+    pd.testing.assert_frame_equal(again, tiled)
+    pd.testing.assert_frame_equal(bmap2, bmap)
+
+    # a new input run id invalidates the cache
+    lines.clear()
+    bm.run_tiles(inp, inp["cells"], universe, {"buildings": "other-run"}, work=tmp / "tiles", log=lines.append)
+    assert all("computed" in s for s in lines)
+
+
+def test_tile_inputs_cover_rings_and_mask_window(driver_world):
+    """Direct check of what a tile reads: green for every k=1 ring of its cells (rings reach into other tiles), and
+    for the canopy mask every building in the raster window (pixel centres can lie outside the cells' bbox)."""
+    inp, _ = driver_world
+    inp = {**inp, "rasters_present": ["canopy_fraction", "ndvi"]}
+    cells = inp["cells"]
+    edge_green, edge_bld = 0, 0
+    for t in sorted({h3.cell_to_parent(c, 5) for c in cells["h3_id"]}):
+        cells_t = cells[[h3.cell_to_parent(c, 5) == t for c in cells["h3_id"]]].reset_index(drop=True)
+        ti = bm.tile_inputs(inp, cells_t)
+        rings = cells_gdf(sorted({r for c in cells_t["h3_id"] for r in h3.grid_disk(c, 1)})).geometry.union_all()
+        need = set(inp["green"].index[inp["green"].intersects(rings)])
+        assert need <= set(ti["green"].index)
+        bbox = box(*cells_t.total_bounds)
+        edge_green += len(need - set(inp["green"].index[inp["green"].intersects(bbox)]))
+        win = box(*ti["rasters"]["canopy_fraction"][1]["bounds"])
+        need_b = set(inp["bld"].index[inp["bld"].intersects(win)])
+        assert need_b <= set(ti["bld_mask"].index)
+        edge_bld += len(need_b - set(ti["bld"].index))
+    # the cases the subsets exist for really occur in this fixture
+    assert edge_green > 0 and edge_bld > 0

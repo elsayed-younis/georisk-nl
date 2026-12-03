@@ -6,6 +6,7 @@ QA: tiled (per res 5 processing tile) == monolithic, population conserved within
 Run from the repo root:  .venv/bin/python src/m3_fusion/build_master.py [--skip-tiled-check]
 """
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -20,6 +21,7 @@ import numpy as np
 import osmnx as ox
 import pandas as pd
 import rasterio.features
+import shapely
 from scipy.spatial import cKDTree
 
 import zonal
@@ -71,7 +73,8 @@ for col, (r, mode, stat, scale) in RASTER_COLS.items():
                         + (", buildings masked with silver/vector/buildings" if col == "canopy_fraction" else ""))
 
 
-def load_inputs():
+def load_vectors():
+    """Vectors, the road graph, and which rasters exist (rasters themselves are not read here)."""
     cells = gpd.read_parquet(OUT / "h3_cells" / "h3_cells.parquet")
     pop = gpd.read_parquet(vector_path("population_100m"))
     bld = gpd.read_parquet(vector_path("buildings"))
@@ -79,15 +82,21 @@ def load_inputs():
     svc = gpd.read_parquet(vector_path("services"))
     acc = pd.read_parquet(vector_path("hospital_drive"))
     G = ox.load_graphml(vector_path("road_graph_drive"))
-    rasters, missing = {}, []
+    present, missing = [], []
     for r in sorted({v[0] for v in RASTER_COLS.values()}):
-        if raster_path(r).exists():
-            rasters[r] = zonal.read(raster_path(r))
-        else:
-            missing.append(r)
-            print(f"WARNING: input raster {r} not available -> its columns are NULL "
-                  "(missing_reason=input_raster_not_available); publish_m3.py refuses such a table", flush=True)
-    return dict(missing_inputs=missing, cells=cells, pop=pop, bld=bld, green=green, svc=svc, acc=acc, G=G, rasters=rasters)
+        (present if raster_path(r).exists() else missing).append(r)
+    for r in missing:
+        print(f"WARNING: input raster {r} not available -> its columns are NULL "
+              "(missing_reason=input_raster_not_available); publish_m3.py refuses such a table", flush=True)
+    return dict(missing_inputs=missing, rasters_present=present, cells=cells, pop=pop, bld=bld, green=green,
+                svc=svc, acc=acc, G=G)
+
+
+def load_inputs():
+    """Monolithic (Golden Tile): vectors + every raster read whole."""
+    inp = load_vectors()
+    inp["rasters"] = {r: zonal.read(raster_path(r)) for r in inp["rasters_present"]}
+    return inp
 
 
 def building_mask(bld, meta):
@@ -150,7 +159,9 @@ def buildings(cells, bld):
     return out, m[["identificatie", "h3_id"]].reset_index(drop=True)
 
 
-def hospital_distance(cells, svc, G):
+def hospital_network(svc, G):
+    """Node KD-tree + drive distance (m) from every node to its nearest hospital (one multi-source Dijkstra).
+    Independent of the cells, so prod computes it once for all tiles."""
     nodes = ox.graph_to_gdfs(G, edges=False)[["x", "y"]]
     tree, ids = cKDTree(nodes[["x", "y"]].to_numpy()), nodes.index.to_numpy()
     hosp = svc[svc["service_type"] == "hospital"]
@@ -159,6 +170,12 @@ def hospital_distance(cells, svc, G):
     for _, _, d in G.edges(data=True):
         d["length_m"] = float(d["length_m"])
     dist = nx.multi_source_dijkstra_path_length(G.reverse(copy=False), sources, weight="length_m")
+    return {"tree": tree, "ids": ids, "dist": dist}
+
+
+def hospital_distance(cells, svc, G, net=None):
+    net = net or hospital_network(svc, G)
+    tree, ids, dist = net["tree"], net["ids"], net["dist"]
     c = cells.geometry.centroid
     sd, si = tree.query(np.c_[c.x, c.y])
     v = np.array([dist.get(n, np.nan) for n in ids[si]]) + sd     # straight snap + network distance
@@ -224,14 +241,92 @@ def compute(cells, inp, universe):
     """All master columns for `cells` (a subset of `universe`). Pure per-cell logic -> tileable."""
     pop_df, _ = population(cells, inp["pop"], inp["acc"])
     b_df, bmap = buildings(cells, inp["bld"])
-    s_df = hospital_distance(cells, inp["svc"], inp["G"])
+    s_df = hospital_distance(cells, inp["svc"], inp["G"], inp.get("net"))
     # ring population needs neighbours' pop_total: computed from the full universe of cells
     g_df = green_per_capita(cells, inp["green"], inp["pop_total_all"], universe)
-    r_df = raster_columns(cells, inp["rasters"], inp["bld"])
+    r_df = raster_columns(cells, inp["rasters"], inp.get("bld_mask", inp["bld"]))
     base = cells.set_index("h3_id")[["area_m2", "coverage_fraction"]]
     df = pd.concat([base, pop_df, b_df, s_df, g_df, r_df], axis=1).reset_index()
     df.insert(1, "h3_resolution", np.int8(RES))
     return df, bmap
+
+
+# ---- tile driver (prod design step 3) ------------------------------------------------------------------------
+GREEN_BUFFER_M = 1000      # a k=1 ring reaches ~1.5 cell widths (~525 m at res 9) beyond its cell; 1 km is safe
+TILE_CACHE_VERSION = 1     # bump when the per-tile output format changes
+
+
+def _subset(gdf, geom):
+    """Rows intersecting `geom`, in their original order (sorted index -> deterministic sums and overlays)."""
+    return gdf.iloc[np.sort(gdf.sindex.query(geom, predicate="intersects"))]
+
+
+def tile_inputs(inp, cells_t):
+    """Inputs restricted to one tile: vectors by spatial index, rasters by pixel window. Shared items (road graph,
+    hospital network, ring population, access table) are passed through unchanged."""
+    bounds = tuple(cells_t.total_bounds)
+    bb = shapely.box(*bounds)
+    t = dict(inp)
+    t["pop"] = _subset(inp["pop"], bb)
+    t["bld"] = _subset(inp["bld"], bb)                 # centroid rule and footprint overlay need only these
+    t["green"] = _subset(inp["green"], bb.buffer(GREEN_BUFFER_M))
+    t["rasters"] = {r: zonal.read(raster_path(r), bounds=bounds) for r in inp["rasters_present"]}
+    if "canopy_fraction" in t["rasters"]:
+        # the mask needs every building covering a pixel centre of the window, which can lie outside the cells' bbox
+        t["bld_mask"] = _subset(inp["bld"], shapely.box(*t["rasters"]["canopy_fraction"][1]["bounds"]))
+    return t
+
+
+def _tile_key(tile, cells_t, run_ids):
+    h = hashlib.sha256(json.dumps({"tile": tile, "cells": list(cells_t["h3_id"]), "run_ids": run_ids,
+                                   "processing_version": PROCESSING_VERSION, "cache": TILE_CACHE_VERSION},
+                                  sort_keys=True).encode()).hexdigest()
+    return h
+
+
+def run_tiles(inp, cells, universe, run_ids, work=None, log=print):
+    """Master table tile by tile (res 5 parents). Never holds a whole raster in memory.
+
+    pass 1: pop_total of every cell (per tile), so a cell's k=1 ring can read neighbours in other tiles
+    global: one hospital Dijkstra for all tiles
+    pass 2: per tile, compute() on tile inputs; with `work`, each tile is saved as <tile>.parquet (+ building map)
+            with a key of its cells and input run ids, and an unchanged tile is read back instead of recomputed
+    Returns (finalized master table, building_cell_map) - the same as compute() on all cells at once.
+    """
+    tiles = {}
+    for i, c in enumerate(cells["h3_id"]):
+        tiles.setdefault(h3.cell_to_parent(c, TILE_RES), []).append(i)
+    parts = {t: cells.iloc[ix].reset_index(drop=True) for t, ix in sorted(tiles.items())}
+
+    pops = []
+    for t, cells_t in parts.items():
+        pop_t = _subset(inp["pop"], shapely.box(*cells_t.total_bounds))
+        pops.append(population(cells_t, pop_t, inp["acc"])[0]["pop_total"])
+    shared = {**inp, "pop_total_all": pd.concat(pops), "net": hospital_network(inp["svc"], inp["G"])}
+
+    if work is not None:
+        Path(work).mkdir(parents=True, exist_ok=True)
+    tables, maps = [], []
+    for n, (t, cells_t) in enumerate(parts.items(), 1):
+        t0 = time.time()
+        key = _tile_key(t, cells_t, run_ids)
+        f_tab, f_map, f_key = (Path(work) / f"{t}{ext}" for ext in (".parquet", ".bmap.parquet", ".json")) \
+            if work is not None else (None, None, None)
+        if f_key is not None and f_key.exists() and json.loads(f_key.read_text()).get("key") == key:
+            df, bmap = pd.read_parquet(f_tab), pd.read_parquet(f_map)
+            how = "cached"
+        else:
+            df, bmap = compute(cells_t, tile_inputs(shared, cells_t), universe)
+            if f_key is not None:
+                df.to_parquet(f_tab, index=False)
+                bmap.to_parquet(f_map, index=False)
+                f_key.write_text(json.dumps({"key": key, "tile": t, "cells": len(cells_t)}))
+            how = "computed"
+        tables.append(df)
+        maps.append(bmap)
+        log(f"tile {n}/{len(parts)} {t}: {len(cells_t)} cells, {how}, {time.time() - t0:.1f} s")
+    bmap = pd.concat(maps, ignore_index=True).sort_values("identificatie").reset_index(drop=True)
+    return finalize(pd.concat(tables, ignore_index=True), run_ids), bmap
 
 
 ORDER = ["h3_id", "h3_resolution", "area_m2", "coverage_fraction", "pop_total", "pop_suppressed_squares",
@@ -256,8 +351,8 @@ def main():
     ap.add_argument("--skip-tiled-check", action="store_true")
     args = ap.parse_args()
     if RUN_MODE != "sample":
-        # whole-file raster reads and per-tile Dijkstra do not scale to the Randstad (docs/m3_prod_design.md §2)
-        raise SystemExit("build_master.py: RUN_MODE=prod needs the tile driver (prod design step 3), not built yet")
+        # the tile driver exists (run_tiles); prod QA / notes / main are step 4 (docs/m3_prod_design.md §8)
+        raise SystemExit("build_master.py: RUN_MODE=prod needs the prod QA and notes (prod design step 4), not built yet")
     t0 = time.time()
     inp = load_inputs()
     cells = inp["cells"]
@@ -282,14 +377,13 @@ def main():
     checks["population_conserved_pct_diff"] = round(100 * (cell_pop - tile_pop) / tile_pop, 6)
     checks["population_conserved"] = abs(checks["population_conserved_pct_diff"]) <= 1.0
     if not args.skip_tiled_check:
-        parts = []
-        for t in sorted({h3.cell_to_parent(c, TILE_RES) for c in universe}):
-            sub = cells[[h3.cell_to_parent(c, TILE_RES) == t for c in cells["h3_id"]]]
-            parts.append(compute(sub.reset_index(drop=True), inp, universe)[0])
-        tiled = finalize(pd.concat(parts, ignore_index=True), run_ids)
+        # the prod tile driver (windowed rasters, per-tile vectors, global Dijkstra) must reproduce the
+        # one-shot table exactly: this is the tiled == monolithic check of SCHEMA 3 for the code prod runs
+        tiled, tiled_bmap = run_tiles(inp, cells, universe, run_ids)
         pd.testing.assert_frame_equal(tiled, mono, check_exact=False, rtol=1e-6)
+        pd.testing.assert_frame_equal(tiled_bmap, bmap.sort_values("identificatie").reset_index(drop=True))
         checks["tiled_equals_monolithic"] = True
-        checks["tiles_res5"] = len(parts)
+        checks["tiles_res5"] = len({h3.cell_to_parent(c, TILE_RES) for c in universe})
     assert checks["unique_id"] and checks["h3_valid_res9"] and checks["population_conserved"], checks
 
     nulls = {c: int(mono[c].isna().sum()) for c in ORDER[4:]}
