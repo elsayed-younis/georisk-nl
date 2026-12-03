@@ -1,0 +1,58 @@
+# ═══════════════════════════════════════════════════════════
+# M3 inputs: which published silver run is read for every dataset (sample = Golden Tile)
+# ═══════════════════════════════════════════════════════════
+# run_id: published run in the lake (silver/samples/<product>/run_id=<id>/ or silver/<product>/... for prod)
+# local:  where src/m3_fusion/fetch_inputs.py puts the file (data/m3/in/...); the build scripts read only here
+# run_id: null  -> not published yet; fetch_inputs.py then copies the local build output (data/m1/out, data/m2/silver)
+#                 and source_run_ids records "local:<sha256[:12]>" so the gap stays visible.
+
+vector:
+  aoi:              {product: aoi/randstad_land,        run_mode: prod,   run_id: 20261121T212022536Z-0afb, file: randstad_land.parquet}
+  buildings:        {product: vector/buildings,         run_mode: sample, run_id: 20261120T235825612Z-0acc, file: buildings.parquet}
+  population_100m:  {product: vector/population_100m,   run_mode: sample, run_id: 20261121T134739919Z-3b7b, file: population_100m.parquet}
+  services:         {product: vector/services,          run_mode: sample, run_id: 20261126T022159502Z-cfea, file: services.parquet}
+  green_public:     {product: vector/green_public,      run_mode: sample, run_id: 20261128T113128255Z-e450, file: green_public.parquet}  # supersedes 20261126T022201464Z-190f (overlaps)
+  road_graph_drive: {product: network/road_graph,       run_mode: sample, run_id: 20261126T022218894Z-07f8, file: road_graph_drive.graphml}
+  hospital_drive:   {product: access/hospital_drive,    run_mode: sample, run_id: 20261126T022404821Z-16c6, file: hospital_drive.parquet}
+
+raster:
+  ndvi:              {run_id: 20261121T150438881Z-025a}
+  lst_c:             {run_id: 20261126T022416173Z-92b4}   # supersedes 20261121T150528946Z-a050 (cut at 60 C)
+  water_mask:        {run_id: 20261121T150537556Z-e1d8}
+  rain_annual_mm:    {run_id: 20261121T150542637Z-167d}
+  rain_max_daily_mm: {run_id: 20261121T150547628Z-3f93}
+  air_no2:           {run_id: 20261121T150330779Z-9dec}
+  air_pm25:          {run_id: 20261121T150552491Z-0ed2}
+  ndsm:              {run_id: 20261121T150559881Z-c1c9}
+  flow_acc:          {run_id: 20261121T150810003Z-92ff}
+  bluespot_depth:    {run_id: 20261121T150919186Z-7f23}
+  canopy_fraction:   {run_id: 20261121T150954922Z-dae0}
+  imperviousness:    {run_id: 20261121T151008131Z-ac62}
+
+# ═══════════════════════════════════════════════════════════
+# prod (RUN_MODE=prod): full Randstad, read from silver/<product>/run_id=<id>/ (no samples/ prefix)
+# run_id: null -> not published yet. In prod there is NO local fallback: fetch_inputs.py reports the input as
+# missing, build scripts refuse to run on it (docs/m3_prod_design.md §7 lists who owes each input).
+# ═══════════════════════════════════════════════════════════
+prod:
+  vector:
+    aoi:              {product: aoi/randstad_land,        run_mode: prod, run_id: 20261121T212022536Z-0afb, file: randstad_land.parquet}
+    buildings:        {product: vector/buildings,         run_mode: prod, run_id: null, file: buildings.parquet}
+    population_100m:  {product: vector/population_100m,   run_mode: prod, run_id: null, file: population_100m.parquet}
+    services:         {product: vector/services,          run_mode: prod, run_id: null, file: services.parquet}
+    green_public:     {product: vector/green_public,      run_mode: prod, run_id: null, file: green_public.parquet}
+    road_graph_drive: {product: network/road_graph,       run_mode: prod, run_id: null, file: road_graph_drive.graphml}
+    hospital_drive:   {product: access/hospital_drive,    run_mode: prod, run_id: null, file: hospital_drive.parquet}
+  raster:
+    ndvi:              {run_mode: prod, run_id: null}
+    lst_c:             {run_mode: prod, run_id: null}
+    water_mask:        {run_mode: prod, run_id: null}
+    rain_annual_mm:    {run_mode: prod, run_id: null}
+    rain_max_daily_mm: {run_mode: prod, run_id: null}
+    air_no2:           {run_mode: prod, run_id: null}
+    air_pm25:          {run_mode: prod, run_id: null}
+    ndsm:              {run_mode: prod, run_id: null}
+    flow_acc:          {run_mode: prod, run_id: null}
+    bluespot_depth:    {run_mode: prod, run_id: null}
+    canopy_fraction:   {run_mode: prod, run_id: null}
+    imperviousness:    {run_mode: prod, run_id: null}
