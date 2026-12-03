@@ -97,6 +97,13 @@ def world(tmp_path_factory):
         a[: fh // 9, : fw // 7] = ND                             # a NoData block
         paths[r] = tmp / f"{r}.tif"
         write_tif(paths[r], a, 10.0, fx0, fy1)
+    # DTM 5 m: a tilted plane + bumps + noise (real downstream paths and sinks), NoData patch (water)
+    dw, dh = int((x1 - x0) / 5), int((y1 - y0) / 5)
+    yy, xx = np.mgrid[0:dh, 0:dw]
+    dtm = 0.002 * xx - 0.001 * yy + 2 * np.sin(xx / 150) * np.cos(yy / 170) + rng.normal(0, 0.3, (dh, dw)) - 3
+    dtm[dh // 2: dh // 2 + 120, dw // 3: dw // 3 + 160] = ND
+    paths["dtm"] = tmp / "dtm.tif"
+    write_tif(paths["dtm"], dtm, 5.0, x0 + 2, y1 + 1)
     for r, res in {"air_no2": 1000.0, "air_pm25": 1000.0, "rain_annual_mm": 9000.0}.items():
         cw, ch = int(np.ceil((x1 - x0) / res)) + 1, int(np.ceil((y1 - y0) / res)) + 1
         paths[r] = tmp / f"{r}.tif"
@@ -145,6 +152,14 @@ def test_tiled_equals_monolithic_and_cache(driver_world):
     assert mono["svc_hospital_m"].notna().all()
     assert mono["canopy_fraction"].notna().all() and (mono["valid_pixel_frac_ndvi_mean"] < 1).any()
     assert len(bmap) > 500
+    # terrain: values, NULL DEM cells, sinks and real downstream links all present in the fixture
+    assert mono["dem_mean_m"].isna().any() and mono["dem_mean_m"].notna().sum() > 100
+    assert (mono["missing_reason_downstream_h3_id"] == "local_sink").any() and mono["downstream_h3_id"].notna().sum() > 50
+    d = mono.dropna(subset=["dem_mean_m"])
+    assert (d["dem_min_m"] <= d["dem_mean_m"] + 1e-6).all()
+    assert mono["dem_min_m"].isna().equals(mono["dem_mean_m"].isna())
+    assert (mono["missing_reason_dem"].notna() == mono["dem_mean_m"].isna()).all()
+    assert all(bm.terrain_checks(mono)[0].values())
 
     lines.clear()
     again, bmap2 = bm.run_tiles(inp, inp["cells"], universe, run_ids, work=tmp / "tiles", log=lines.append)
