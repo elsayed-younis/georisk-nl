@@ -194,7 +194,8 @@ Serialized `networkx` graph (pickle or GraphML).
 | rain_annual_mm | float32 | mm/year | `all_touched=True` for 9km raster |
 | svc_hospital_m | float32 | m | network distance; NaN if unreachable |
 | pop_share_within_15min | float32 | 0..1 | population-weighted |
-| green_m2_per_capita | float32 | m²/person | ring k=1 |
+| green_m2_per_capita | float32 | m²/person | ring k=1; ring cells outside the AOI count as 0 pop / 0 green (prod, M3 D1) |
+| ring_partly_outside_aoi | bool | — | the k=1 ring has neighbours outside the study area (M3 D1) |
 | valid_pixel_frac_<x> | float32 | 0..1 | **mandatory per raster indicator** |
 | n_contrib_<x> | int32 | n | contributing features/pixels |
 | missing_reason_<x> | string | — | present only when value is NULL |

@@ -64,7 +64,9 @@ AGGREGATION = {
     "pop_share_within_15min": "population-weighted share of the cell's CBS squares with "
                               "silver/access/hospital_drive.within_15min = true (published squares only)",
     "green_m2_per_capita": "green_public area (dissolved) inside the k=1 ring (7 cells) / pop_total of the ring; "
-                           "NaN if ring population < 1 person (fractional slivers from area weighting)",
+                           "NaN if ring population < 1 person (fractional slivers from area weighting); "
+                           "ring cells outside the study area: prod counts them as 0 population / 0 green (D1), "
+                           "sample gives NaN (ring_outside_study_area); flagged by ring_partly_outside_aoi",
 }
 for col, (r, mode, stat, scale) in RASTER_COLS.items():
     AGGREGATION[col] = (f"{r}: {stat if isinstance(stat, str) else f'p{int(stat[1] * 100)}'} over pixels, "
@@ -194,16 +196,24 @@ def hospital_distance(cells, svc, G, net=None):
     return out
 
 
-def green_per_capita(cells, green, pop_total, universe):
+def green_per_capita(cells, green, pop_total, universe, outside_as_zero=False):
+    """Green per capita over the k=1 ring. Ring cells outside `universe` (the study area):
+    outside_as_zero=False (sample): the value is NaN, reason ring_outside_study_area (the neighbours have people,
+        but no data in this run);
+    outside_as_zero=True (prod, decision D1): they count as population 0 and green 0 (the AOI is the study area),
+        so the ring is reduced to its cells inside the universe.
+    ring_partly_outside_aoi flags the cells whose ring leaves the universe in both modes."""
     # dissolve first: area is measured on the union, so overlapping polygons are never counted twice
     gu = green.geometry.union_all()
     geom = cells.set_index("h3_id").geometry
     from m3_utils import cells_gdf
-    vals, reasons = [], []
+    vals, reasons, partial = [], [], []
     for hid in cells["h3_id"]:
-        ring = h3.grid_disk(hid, 1)
-        if not set(ring) <= universe:
-            vals.append(np.nan); reasons.append("ring_outside_golden_tile"); continue
+        full = h3.grid_disk(hid, 1)
+        ring = [r for r in full if r in universe]
+        partial.append(len(ring) < len(full))
+        if partial[-1] and not outside_as_zero:
+            vals.append(np.nan); reasons.append("ring_outside_study_area"); continue
         p = pop_total.reindex(ring)
         if p.isna().any():
             vals.append(np.nan); reasons.append("population_suppressed_in_ring"); continue
@@ -217,6 +227,7 @@ def green_per_capita(cells, green, pop_total, universe):
     out = pd.DataFrame(index=cells["h3_id"])
     out["green_m2_per_capita"] = np.array(vals, dtype="float32")
     out["missing_reason_green_m2_per_capita"] = reasons
+    out["ring_partly_outside_aoi"] = np.array(partial, dtype=bool)
     return out
 
 
@@ -250,7 +261,9 @@ def compute(cells, inp, universe):
     b_df, bmap = buildings(cells, inp["bld"])
     s_df = hospital_distance(cells, inp["svc"], inp["G"], inp.get("net"))
     # ring population needs neighbours' pop_total: computed from the full universe of cells
-    g_df = green_per_capita(cells, inp["green"], inp["pop_total_all"], universe)
+    # D1: prod treats ring cells outside the AOI as 0 population / 0 green; sample keeps NaN (the Golden Tile
+    # edge is not the study-area edge)
+    g_df = green_per_capita(cells, inp["green"], inp["pop_total_all"], universe, outside_as_zero=RUN_MODE == "prod")
     r_df = raster_columns(cells, inp["rasters"], inp.get("bld_mask", inp["bld"]))
     base = cells.set_index("h3_id")[["area_m2", "coverage_fraction"]]
     df = pd.concat([base, pop_df, b_df, s_df, g_df, r_df], axis=1).reset_index()
@@ -401,7 +414,8 @@ def master_notes(mode, n_cells, n_tiles):
             "cells on the outer edge of the tile may be slightly under-covered by M1 vectors (H3 children are not "
             "exactly nested in the res 6 hexagons)",
             "pop_total = 0 where no CBS square overlaps the cell: CBS publishes inhabited squares only (genuine zero)",
-            "green_m2_per_capita is NaN for cells whose k=1 ring leaves the Golden Tile (no population there)",
+            "green_m2_per_capita is NaN for cells whose k=1 ring leaves the Golden Tile (ring_outside_study_area: "
+            "the neighbours have people, but no data in this run); ring_partly_outside_aoi = true marks them",
             "canopy_fraction: pixels whose centre lies in a building footprint are excluded (not set to 0); "
             "valid_pixel_frac_canopy_fraction is computed on the non-building area",
             "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
@@ -412,8 +426,8 @@ def master_notes(mode, n_cells, n_tiles):
         "tiles (config/randstad_tiles.yaml); tile-by-tile processing equals one-shot processing (verified on the "
         "Golden Tile by the sample run)",
         "pop_total = 0 where no CBS square overlaps the cell: CBS publishes inhabited squares only (genuine zero)",
-        "green_m2_per_capita is NaN for cells whose k=1 ring leaves the study area (ring_outside_golden_tile; "
-        "edge rule pending, docs/m3_prod_design.md decision D1)",
+        "green_m2_per_capita at the AOI edge (decision D1): ring neighbours outside the AOI count as population 0 "
+        "and green 0; ring_partly_outside_aoi = true marks these cells",
         "canopy_fraction: pixels whose centre lies in a building footprint are excluded (not set to 0); "
         "valid_pixel_frac_canopy_fraction is computed on the non-building area",
         "coast / AOI-border cells: raster pixels outside the AOI (+500 m) are NoData and lower valid_pixel_frac_*; "
@@ -427,12 +441,15 @@ ORDER = ["h3_id", "h3_resolution", "area_m2", "coverage_fraction", "pop_total", 
          "svc_hospital_m", "pop_share_within_15min", "green_m2_per_capita"]
 
 
+FLAGS = ["ring_partly_outside_aoi"]   # bool, D1: the cell's k=1 ring has neighbours outside the study area
+
+
 def finalize(df, run_ids):
     vals = [c for c in ORDER]
     frac = sorted(c for c in df if c.startswith("valid_pixel_frac_"))
     ncon = sorted(c for c in df if c.startswith("n_contrib_"))
     miss = sorted(c for c in df if c.startswith("missing_reason_"))
-    df = df[vals + frac + ncon + miss].copy()
+    df = df[vals + frac + ncon + miss + FLAGS].copy()
     for c in miss:
         df[c] = df[c].astype("string")
     df["source_run_ids"] = json.dumps(run_ids, sort_keys=True)
@@ -509,6 +526,7 @@ def main():
         "green_public_sum_area_km2": round(float(inp["green"].geometry.area.sum()) / 1e6, 4),
         "green_public_dissolved_km2": round(float(inp["green"].geometry.union_all().area) / 1e6, 4),
         "cells_valid_pixel_frac_lt_0_5": edge_cells(mono),
+        "cells_ring_partly_outside_aoi": int(mono["ring_partly_outside_aoi"].sum()),
     }
     if prod:
         stats["population_pct_diff_by_tile"] = per_tile
