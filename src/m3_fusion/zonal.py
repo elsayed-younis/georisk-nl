@@ -84,7 +84,7 @@ def wquantile(v, w, q):
 
 
 def cell_stats(px, cells_gdf, nodata, pix_area, mode, stats):
-    """stats: list of ('mean' | 'max' | ('quantile', q)). Returns dict column -> array, plus frac/n."""
+    """stats: list of ('mean' | 'min' | 'max' | ('quantile', q)). Returns dict column -> array, plus frac/n."""
     n = len(cells_gdf)
     out = {s if isinstance(s, str) else f"q{int(s[1] * 100)}": np.full(n, np.nan) for s in stats}
     frac = np.zeros(n)
@@ -110,6 +110,8 @@ def cell_stats(px, cells_gdf, nodata, pix_area, mode, stats):
         for s in stats:
             if s == "mean":
                 out["mean"][i] = np.average(vv, weights=cc)
+            elif s == "min":
+                out["min"][i] = vv.min()
             elif s == "max":
                 out["max"][i] = vv.max()
             else:
