@@ -20,6 +20,10 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 MODES = ("sample", "prod")
+# .env may set RUN_MODE (as in .env.example); a value in the shell wins (no override), same as M2's config.py
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(ROOT / ".env")
 RUN_MODE = os.getenv("RUN_MODE", "sample").strip().lower()
 if RUN_MODE not in MODES:
     raise RuntimeError(f"RUN_MODE must be one of {MODES}, got {RUN_MODE!r}")
