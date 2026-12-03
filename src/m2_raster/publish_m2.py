@@ -18,6 +18,7 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import rasterio
 
@@ -111,9 +112,13 @@ def refresh_imperviousness_sidecar(tif):
     )
 
 
-def build(name):
+def build(name, src_root=None, prod=False):
     src_id, lic, vmin, vmax, kw = PRODUCTS[name]
     folder = SILVER / name
+    if src_root is not None:  # prod dry run: products live outside silver
+        src_root = Path(src_root)
+        folder = src_root / name if (src_root / name / f"{name}.tif").exists() else src_root
+    run_mode = "prod" if prod else RUN_MODE
     tif = folder / f"{name}.tif"
     side = folder / f"{name}.json"
     if not tif.exists():
@@ -144,11 +149,11 @@ def build(name):
         crs, dtype, nodata = str(ds.crs), ds.dtypes[0], ds.nodata
 
     notes = list(NOTES.get(name, []))
-    if RUN_MODE == "sample":
+    if run_mode == "sample":
         notes.append("Golden Tile sample extract only, not the full Randstad.")
 
     now = datetime.now(timezone.utc)
-    out = WORK / "publish" / name
+    out = WORK / ("publish_prod" if prod else "publish") / name
     out.mkdir(parents=True, exist_ok=True)
 
     product = {
@@ -168,7 +173,7 @@ def build(name):
     qa = {
         "dataset_id": product["dataset_id"],
         "generated_at": now.isoformat(),
-        "run_mode": RUN_MODE,
+        "run_mode": run_mode,
         "status": raster_qa["status"],
         "checks": {
             "cog_valid": raster_qa["cog_valid"],
@@ -182,11 +187,13 @@ def build(name):
         "stats": stats,
         "notes": notes,
     }
+    if prod:
+        qa["source_dir"] = str(folder)
     extra_files = {"ndsm": ("ndsm_qa_notes", "ndsm_qa_notes.json"),
                    "lst_c": ("lst_qa_notes", "lst_qa_notes.json")}
     if name in extra_files:
         key, fname = extra_files[name]
-        n = WORK / fname
+        n = (folder if prod else WORK) / fname
         if n.exists():
             qa[key] = json.loads(n.read_text(encoding="utf-8"))
         else:
@@ -202,12 +209,23 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--only", default=None)
+    ap.add_argument("--prod", action="store_true", help="prod products: dry run only until M0 go")
+    ap.add_argument("--src-root", default=None,
+                    help="folder with the prod products (<root>/<name>/<name>.tif or <root>/<name>.tif)")
     args = ap.parse_args()
 
     names = [args.only] if args.only else list(PRODUCTS)
     for n in names:
         if n not in PRODUCTS:
             raise SystemExit(f"unknown product {n}")
+    if args.prod:
+        if not args.src_root:
+            raise SystemExit("--prod needs --src-root")
+        if args.upload:
+            raise SystemExit("prod upload is not enabled in this script yet "
+                             "(needs M0 go and a check of lake.publish run_mode)")
+    elif args.src_root:
+        raise SystemExit("--src-root only works with --prod")
     if args.upload and RUN_MODE != "sample":
         raise SystemExit("upload refused: RUN_MODE is not 'sample' (prod needs M0 approval)")
 
@@ -215,10 +233,10 @@ def main():
     print(f"RUN_MODE={RUN_MODE}  mode={'UPLOAD' if args.upload else 'DRY RUN'}\n")
 
     for n in names:
-        marker = WORK / "publish" / n / "published_manifest.json"
+        marker = WORK / ("publish_prod" if args.prod else "publish") / n / "published_manifest.json"
         if args.upload and marker.exists():
             raise SystemExit(f"{n}: already published (see {marker}). Re-upload refused: new run_id, no Delete.")
-        files, product, stats, rqa = build(n)
+        files, product, stats, rqa = build(n, args.src_root, args.prod)
         print(f"[{n}] checks OK  valid={rqa['valid_pixel_pct']}%  "
               f"min/mean/max={rqa['stats'].get('min')}/{rqa['stats'].get('mean')}/{rqa['stats'].get('max')}  "
               f"sha256={product['checksum_sha256'][:12]}...")
