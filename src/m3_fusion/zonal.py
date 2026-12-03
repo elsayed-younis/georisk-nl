@@ -10,22 +10,55 @@ Three inclusion modes:
 valid_pixel_frac = valid covered area / (cell area inside the study - masked area), so NoData and
 "outside raster" both lower it. NoData is never turned into 0 (ADR-008).
 """
+import math
+
 import exactextract
 import numpy as np
 import rasterio
 import shapely
 from exactextract.raster import NumPyRasterSource
 from pyproj import CRS
+from rasterio.coords import BoundingBox
+from rasterio.windows import Window
 
 
 MASKED = -1e30   # sentinel for pixels removed by an extra mask (e.g. buildings); never a data value
 
 
-def read(path):
+def pixel_window(transform, width, height, bounds, margin_px=1):
+    """Window of whole pixels covering `bounds` (minx, miny, maxx, maxy) plus `margin_px`, clipped to the raster.
+
+    Snapped to the raster's own pixel grid (floor / ceil), so a pixel keeps its value and position and every pixel
+    touched by a geometry inside `bounds` is in the window; `margin_px` is a safety margin against float rounding
+    on pixel edges.
+    A window outside the raster is clamped to one edge pixel, which no geometry inside `bounds` touches.
+    """
+    t = transform
+    if t.b != 0 or t.d != 0 or t.e >= 0 or abs(t.a) != abs(t.e):
+        raise ValueError("north-up rasters with square pixels only")
+    res = t.a
+    minx, miny, maxx, maxy = bounds
+    col0 = math.floor((minx - t.c) / res) - margin_px
+    col1 = math.ceil((maxx - t.c) / res) + margin_px
+    row0 = math.floor((t.f - maxy) / res) - margin_px
+    row1 = math.ceil((t.f - miny) / res) + margin_px
+    col0, row0 = min(max(col0, 0), width - 1), min(max(row0, 0), height - 1)
+    col1, row1 = max(min(col1, width), col0 + 1), max(min(row1, height), row0 + 1)
+    return Window(col0, row0, col1 - col0, row1 - row0)
+
+
+def read(path, bounds=None, margin_px=1):
+    """Band 1 + meta. With `bounds`, only the pixel window covering them (prod: one res 5 tile at a time,
+    since the 5 m Randstad mosaics are ~1,058 M px and cannot be loaded whole). Meta describes what was read."""
     with rasterio.open(path) as ds:
-        arr = ds.read(1)
-        meta = {"nodata": ds.nodata, "bounds": ds.bounds, "res": ds.res[0], "transform": ds.transform,
-                "shape": ds.shape, "crs": ds.crs}
+        if bounds is None:
+            arr, transform, bbox = ds.read(1), ds.transform, ds.bounds
+        else:
+            w = pixel_window(ds.transform, ds.width, ds.height, bounds, margin_px)
+            arr, transform = ds.read(1, window=w), ds.window_transform(w)
+            bbox = BoundingBox(*rasterio.windows.bounds(w, ds.transform))
+        meta = {"nodata": ds.nodata, "bounds": bbox, "res": ds.res[0], "transform": transform,
+                "shape": arr.shape, "crs": ds.crs}
     return arr, meta
 
 
