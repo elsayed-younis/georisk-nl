@@ -123,7 +123,7 @@ In `RUN_MODE=sample`, `lake.publish` writes to `silver/samples/rasters/<name>/ru
 | Product | run_id |
 |---|---|
 | ndvi | `20261121T150438881Z-025a` |
-| lst_c | `20261121T150528946Z-a050` |
+| lst_c | `20261126T022416173Z-92b4` |
 | water_mask | `20261121T150537556Z-e1d8` |
 | rain_annual_mm | `20261121T150542637Z-167d` |
 | rain_max_daily_mm | `20261121T150547628Z-3f93` |
