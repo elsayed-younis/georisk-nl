@@ -1,0 +1,64 @@
+# OSM definitions for the M1 layers (SCHEMA 1.4 services, 1.5 road_graph, 1.8 landuse, 1.9 green_public).
+# Owner: M1. Change a definition HERE, not in the code, then run the build script again.
+# Source: OpenStreetMap via the Overpass API (ODbL 1.0, see docs/ATTRIBUTIONS.md).
+
+area:
+  buffer_km: 5            # around the Golden Tile; same value as buffer_km_for_networks in config/aoi.yaml
+
+overpass:
+  timeout_s: 300
+  pause_s: 10             # pause after every request (rate limit)
+  retries: 3
+  retry_wait_s: 30        # waits 30 s, 60 s, 90 s between the attempts
+
+services:
+  hospital:
+    tags: {amenity: hospital}
+    exclude:
+      speciality: [forensic_psychiatry, mental]     # values of the OSM tag healthcare:speciality
+      name_contains: [calamiteitenhospitaal, stadskliniek]   # UMC overflow hospital; Stadskliniek Utrecht = private clinic (M0, 3 Dec)
+      # M0, 3 Dec: WKZ is kept as a separate (children's) hospital although OSM has no emergency tag
+      tags:                                         # drop features whose OSM tag has one of these values
+        emergency: ["no"]                           # M0: the services must reflect real emergency care (quote "no": bare no = false in YAML)
+  school:
+    tags: {amenity: school}
+  grocery:
+    tags: {shop: [supermarket, convenience, greengrocer]}   # M0: daily access, so small shops count too
+  pharmacy:
+    tags: {amenity: pharmacy}
+  green_space:
+    from: green_public                              # representative point of green_public polygons
+    types: [park, recreation_ground]                # forests and gardens stay only in green_public (pending M0)
+    min_area_ha: 0.5                                # smaller polygons are not service points (pending M0)
+
+dedupe:
+  same_name_distance_m: 200   # same name and same type closer than this = one place
+
+green_public:
+  exclude_access: [private, no]   # SCHEMA 1.9 says access != private; access=no (nobody may enter) is removed too
+  types:                          # the ORDER is the rank when polygons overlap: park > garden > recreation_ground > forest
+    - {type: park, key: leisure, value: park}
+    - {type: garden, key: leisure, value: garden}
+    - {type: recreation_ground, key: leisure, value: recreation_ground}
+    - {type: recreation_ground, key: landuse, value: recreation_ground}   # older tag, still used in OSM
+    - {type: forest, key: landuse, value: forest}
+    - {type: forest, key: natural, value: wood}
+
+landuse:
+  # SCHEMA 1.8. The first matching class wins; any other landuse=* polygon becomes `other` (pending M0).
+  # `recreation` comes from leisure=* (not from landuse=recreation_ground).
+  classes:
+    residential: {landuse: [residential]}
+    commercial: {landuse: [commercial, retail]}
+    industrial: {landuse: [industrial]}
+    agricultural: {landuse: [farmland, meadow, orchard, vineyard, farmyard, greenhouse_horticulture, plant_nursery]}
+    forest: {landuse: [forest]}
+    recreation: {leisure: [park, garden, recreation_ground, pitch, sports_centre, playground, golf_course]}
+
+road_graph:
+  format: graphml             # M0: GraphML only, never pickle in the data lake
+  max_query_area_km2: 100     # Overpass is asked for pieces of at most this area
+  drive:
+    fallback_speed_kmh: 50    # roads without maxspeed that osmnx cannot impute from other roads
+  walk:
+    speed_kmh: 4.8

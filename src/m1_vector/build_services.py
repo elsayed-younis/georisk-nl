@@ -1,11 +1,17 @@
-"""silver/vector/services (SCHEMA 1.4) and silver/vector/green_public (SCHEMA 1.9) from OpenStreetMap.
+"""silver/vector/services (SCHEMA 1.4) and silver/vector/green_public (SCHEMA 1.9) from OpenStreetMap (M1).
 
-Area: Golden Tile + 5 km buffer (config/aoi.yaml buffer_km_for_networks), so that services just
-outside the tile are found by the access analysis.
+Merged version: M3's build_services.py as the base, plus the M1 improvements.
+  From M3: raw Overpass results kept in bronze and reused, snapshot date = download date,
+           green_public clipped to the study area with overlaps removed (planar partition).
+  From M1: every definition comes from config/services.yaml, Overpass requests go through
+           osm_utils (pause + retries), hospital exclusions, duplicate removal,
+           green_space = representative points of large parks / recreation grounds.
 
-Raw Overpass results stay in data/m1/bronze/osm_services/ (GeoParquet, all OSM tags).
+Area: Golden Tile + buffer (config/services.yaml area.buffer_km).
+Raw:    data/m1/bronze/osm_services/m1_*.parquet (all OSM tags, nothing cleaned)
 Output: data/m1/out/services/ and data/m1/out/green_public/
-Run from the repo root:  .venv/bin/python src/m1_vector/build_services.py
+Run from the repo root:  .venv\\Scripts\\python.exe src\\m1_vector\\build_services.py
+To download fresh OSM data, delete data/m1/bronze/osm_services/m1_*.parquet first.
 """
 import sys
 from pathlib import Path
@@ -13,118 +19,63 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import geopandas as gpd
-import osmnx as ox
 import pandas as pd
+import shapely
+import yaml
 
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
+import osm_utils
 from common.qa import qa_vector
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, file_date, golden_tile, now_iso, write_release
+from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, ROOT, VERSION, file_date, now_iso, write_release
 
-BUFFER_M = 5000
 RAW = DATA / "bronze" / "osm_services"
-ox.settings.cache_folder = str(DATA / "work" / "osmnx_cache")   # keep the HTTP cache under data/ (git-ignored)
-OSM_SOURCE = "OpenStreetMap via Overpass API (osmnx {v})"
-
-# service_type -> OSM tags (SCHEMA 1.4 enum)
-SERVICE_TAGS = {
-    "hospital": {"amenity": "hospital"},
-    "school": {"amenity": "school"},
-    "grocery": {"shop": ["supermarket", "convenience", "greengrocer"]},
-    "pharmacy": {"amenity": "pharmacy"},
-    "green_space": {"leisure": "park"},
-}
-# green_type -> OSM tags (SCHEMA 1.9 enum)
-GREEN_TAGS = {
-    "park": {"leisure": "park"},
-    "garden": {"leisure": "garden"},
-    "recreation_ground": {"landuse": "recreation_ground"},
-    "forest": {"landuse": "forest", "natural": "wood"},
-}
+ODBL = "OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)"
 
 
-def study_area():
-    tile = golden_tile()
-    area_rd = tile.geometry.union_all().buffer(BUFFER_M)
-    area_wgs = gpd.GeoSeries([area_rd], crs=28992).to_crs(4326).iloc[0]
-    return tile, area_rd, area_wgs
+def load_config():
+    return yaml.safe_load((ROOT / "config" / "services.yaml").read_text(encoding="utf-8"))
 
 
-def fetch(name, tags, area_wgs):
-    """Download once; keep all tags as raw GeoParquet (bronze-style, nothing cleaned)."""
-    path = RAW / f"{name}.parquet"
-    if path.exists():
-        return gpd.read_parquet(path)
-    RAW.mkdir(parents=True, exist_ok=True)
-    try:
-        g = ox.features_from_polygon(area_wgs, tags)
-    except ox._errors.InsufficientResponseError:
-        g = gpd.GeoDataFrame(geometry=[], crs=4326)
-    g = g.reset_index()
-    g["osm_key"] = g["element"].astype(str) + "/" + g["id"].astype(str)
-    # parquet cannot store mixed object columns well: stringify every tag column
-    for c in g.columns:
-        if c != "geometry" and g[c].dtype == object:
-            g[c] = g[c].astype("string")
-    g.to_parquet(path)
-    print(f"downloaded {name}: {len(g)} features", flush=True)
-    return g
+# ---------------------------------------------------------------- raw OSM (bronze)
 
+def fetch_cached(name, tags, label, poly, ov, used):
+    """Download once through osm_utils (pause + retries) and keep the raw result in bronze.
 
-def osm_snapshot(prefix):
-    """OSM snapshot date = download date of the raw Overpass files (latest one), not the build date."""
-    return max(file_date(f) for f in RAW.glob(f"{prefix}*.parquet"))
-
-
-def osm_private(g):
-    return g["access"].isin(["private", "no"]) if "access" in g.columns else pd.Series(False, index=g.index)
-
-
-def build_services(area_rd, area_wgs, snapshot=None):
-    parts = []
-    for stype, tags in SERVICE_TAGS.items():
-        g = fetch(f"service_{stype}", tags, area_wgs)
-        if g.empty:
-            raise SystemExit(f"no {stype} found: refusing to publish an incomplete product")
-        g = g.to_crs(28992)
-        # points stay; polygons / lines -> point inside the shape (representative_point, always inside)
-        pt = g.geometry.where(g.geom_type == "Point", g.geometry.representative_point())
-        parts.append(gpd.GeoDataFrame({
-            "service_id": g["osm_key"].astype(str),
-            "service_type": stype,
-            "name": g["name"].astype("string") if "name" in g.columns else pd.NA,
-            "source_geom_type": g.geom_type.values,
-        }, geometry=pt.values, crs=28992))
-    s = pd.concat(parts, ignore_index=True)
-    s = gpd.GeoDataFrame(s, geometry="geometry", crs=28992)
-    snapshot = snapshot or osm_snapshot("service_")
-    s = s[s.within(area_rd)].copy()
-    # an OSM object can carry two service tags (e.g. a park that is also a school yard is rare but
-    # possible): PK is service_id + type so both roles survive; record duplicates in QA
-    dup_ids = int(s["service_id"].duplicated(keep=False).sum())
-    s["service_id"] = s["service_id"] + ":" + s["service_type"]
-    s["snapshot_date"] = pd.Timestamp(snapshot).date()
-    s["geometry"] = s.geometry.force_2d()
-    out = s[["service_id", "service_type", "name", "geometry", "snapshot_date"]].reset_index(drop=True)
-    stats = {
-        "rows": int(len(out)),
-        "by_type": out["service_type"].value_counts().to_dict(),
-        "from_polygon_or_line": int((s["source_geom_type"] != "Point").sum()),
-        "osm_objects_with_two_service_types": dup_ids,
-        "name_missing": int(out["name"].isna().sum()),
-    }
-    return out, stats
-
-
-def remove_overlaps(gr):
-    """Planar partition: no two rows overlap, so sum(area_m2) == dissolved green area.
-
-    Rows are ranked park > garden > recreation_ground > forest (GREEN_TAGS order), then by green_id.
-    Each row keeps only the part not covered by any higher-ranked row (original geometries), so the
-    result is independent of processing order and every square metre keeps exactly one green_id.
+    The file is read back from disk in both cases, so a fresh run and a cached run see exactly
+    the same data. Object columns are stored as strings (parquet cannot store mixed objects);
+    the index (OSM element/id) is kept as it is, because osm_utils.osm_ids() reads it.
     """
-    import shapely
+    path = RAW / f"m1_{name}.parquet"
+    if not path.exists():
+        RAW.mkdir(parents=True, exist_ok=True)
+        g = osm_utils.fetch_features(poly, tags, ov["pause_s"], ov["retries"], ov["retry_wait_s"], label)
+        g = g.copy()
+        for c in g.columns:
+            if c != "geometry" and g[c].dtype == object:
+                g[c] = g[c].astype("string")
+        g.to_parquet(path)
+        print(f"downloaded {label}: {len(g)} features -> {path.name}", flush=True)
+    else:
+        print(f"reusing {path.name} (delete it to download again)", flush=True)
+    used.append(path)
+    return gpd.read_parquet(path)
 
-    rank = {t: i for i, t in enumerate(GREEN_TAGS)}
+
+def snapshot_of(paths):
+    """OSM snapshot date = download date of the raw files used (latest one), not the build date."""
+    return max(file_date(p) for p in paths)
+
+
+# ---------------------------------------------------------------- green_public
+
+def remove_overlaps(gr, order):
+    """Planar partition (M3): no two rows overlap, so sum(area_m2) == dissolved green area.
+
+    Rows are ranked by `order` (the green_public.types order in services.yaml), then by green_id.
+    Each row keeps only the part not covered by a higher-ranked row, so the result does not
+    depend on processing order and every square metre keeps exactly one green_id.
+    """
+    rank = {t: i for i, t in enumerate(order)}
     gr = gr.assign(_r=gr["green_type"].map(rank)).sort_values(["_r", "green_id"]).reset_index(drop=True)
     geoms = gr.geometry.values
     tree = shapely.STRtree(geoms)
@@ -135,106 +86,260 @@ def remove_overlaps(gr):
             g = shapely.difference(g, shapely.union_all(geoms[cand]))
         polys = [p for p in shapely.get_parts(shapely.make_valid(g)) if p.geom_type in ("Polygon", "MultiPolygon")]
         out.append(shapely.union_all(polys) if polys else shapely.Polygon())
-    gr = gr.set_geometry(gpd.GeoSeries(out, crs=28992)).drop(columns="_r")
-    return gr
+    return gr.set_geometry(gpd.GeoSeries(out, crs=28992)).drop(columns="_r")
 
 
-def build_green(area_rd, area_wgs):
-    parts = []
-    for gtype, tags in GREEN_TAGS.items():
-        g = fetch(f"green_{gtype}", tags, area_wgs).to_crs(28992)
-        g = g[g.geom_type.isin(["Polygon", "MultiPolygon"])]
-        g = g[~osm_private(g)]
-        parts.append(gpd.GeoDataFrame({"green_id": g["osm_key"].astype(str), "green_type": gtype},
-                                      geometry=g.geometry.values, crs=28992))
-    gr = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs=28992)
-    n_raw = len(gr)
-    # one OSM object, one row: first type in GREEN_TAGS order wins (park > garden > recreation > forest)
-    gr = gr.drop_duplicates("green_id", keep="first")
-    gr["geometry"] = gr.geometry.force_2d().make_valid()
-    gr = gr.explode(index_parts=False)
-    gr = gr[gr.geom_type == "Polygon"].dissolve("green_id", aggfunc="first").reset_index()
-    gr["geometry"] = gr.geometry.intersection(area_rd)
-    gr = gr[~gr.geometry.is_empty & gr.geom_type.isin(["Polygon", "MultiPolygon"])].copy()
-    area_before = float(gr.geometry.area.sum())
-    union_area = float(gr.geometry.union_all().area)
-    n_before = len(gr)
-    gr = remove_overlaps(gr)
-    gr = gr[~gr.geometry.is_empty & (gr.geometry.area > 0)].copy()
-    gr["area_m2"] = gr.geometry.area.astype("float32")
-    assert abs(gr.geometry.area.sum() - union_area) < 1.0, "overlaps left after remove_overlaps"
-    out = gr[["green_id", "green_type", "area_m2", "geometry"]].reset_index(drop=True)
-    stats = {
-        "rows": int(len(out)),
-        "rows_before_dedup": int(n_raw),
+def build_green(raw, cfg, area_union):
+    """OSM polygons -> green_public.
+
+    Returns (contract table, clipped table before overlap removal with names, stats).
+    The second table is used for the green_space service points.
+    """
+    g = raw.to_crs(28992)
+    ids = osm_utils.osm_ids(raw)
+    g, ids = g.reset_index(drop=True), ids.reset_index(drop=True)
+    stats = {"osm_features": int(len(g))}
+
+    # first matching type in services.yaml order wins (park > garden > recreation_ground > forest)
+    gtype = pd.Series([None] * len(g), dtype="object")
+    for t in cfg["types"]:
+        if t["key"] in g.columns:
+            m = gtype.isna() & (g[t["key"]] == t["value"])
+            gtype[m] = t["type"]
+    is_poly = g.geom_type.isin(["Polygon", "MultiPolygon"])
+    stats["not_polygon_dropped"] = int((gtype.notna() & ~is_poly).sum())
+    keep = gtype.notna() & is_poly
+    if "access" in g.columns:
+        private = g["access"].isin(cfg.get("exclude_access", []))
+        stats["excluded_access_private"] = int((keep & private).sum())
+        keep = keep & ~private
+    g, ids, gtype = g[keep].reset_index(drop=True), ids[keep].reset_index(drop=True), gtype[keep].reset_index(drop=True)
+
+    # clean, keep only polygon parts, clip to the study area
+    shapes = g.geometry.force_2d().make_valid()
+    shapes = gpd.GeoSeries(
+        [shapely.union_all([p for p in shapely.get_parts(s) if p.geom_type in ("Polygon", "MultiPolygon")])
+         for s in shapes], crs=28992)
+    shapes = shapes.intersection(area_union)
+    ok = ~shapes.is_empty & shapes.geom_type.isin(["Polygon", "MultiPolygon"]) & (shapes.area > 0)
+    stats["outside_area_dropped"] = int((~ok).sum())
+
+    work = gpd.GeoDataFrame(
+        {
+            "green_id": ids.astype("string"),
+            "green_type": gtype.astype("string"),
+            "name": g["name"].astype("string") if "name" in g.columns else pd.Series([pd.NA] * len(g), dtype="string"),
+        },
+        geometry=shapes.to_numpy(), crs=28992,
+    )[ok.to_numpy()].reset_index(drop=True)
+    work = work.drop_duplicates("green_id", keep="first").reset_index(drop=True)
+    work["area_m2"] = work.geometry.area.astype("float32")
+
+    area_before = float(work.geometry.area.sum())
+    union_area = float(work.geometry.union_all().area)
+    part = remove_overlaps(work, [t["type"] for t in cfg["types"]])
+    n_before = len(part)
+    part = part[~part.geometry.is_empty & (part.geometry.area > 0)].copy()
+    part["area_m2"] = part.geometry.area.astype("float32")
+    assert abs(part.geometry.area.sum() - union_area) < 1.0, "overlaps left after remove_overlaps"
+
+    contract = part[["green_id", "green_type", "area_m2", "geometry"]].reset_index(drop=True)
+    stats.update({
+        "rows": int(len(contract)),
         "overlap_removed_km2": round((area_before - union_area) / 1e6, 4),
-        "rows_fully_covered_by_higher_rank_dropped": int(n_before - len(gr)),
-        "sum_area_km2": round(float(gr["area_m2"].sum()) / 1e6, 4),
+        "rows_fully_covered_by_higher_rank_dropped": int(n_before - len(part)),
+        "sum_area_km2": round(float(contract["area_m2"].sum()) / 1e6, 4),
         "dissolved_union_km2": round(union_area / 1e6, 4),
-        "by_type": out["green_type"].value_counts().to_dict(),
-        "area_km2_by_type": (out.groupby("green_type")["area_m2"].sum() / 1e6).round(3).to_dict(),
-        "geom_types": sorted(out.geom_type.unique().tolist()),
-    }
-    return out, stats
+        "by_type": contract["green_type"].value_counts().to_dict(),
+        "area_km2_by_type": (contract.groupby("green_type")["area_m2"].sum() / 1e6).round(3).to_dict(),
+        "geom_types": sorted(contract.geom_type.unique().tolist()),
+    })
+    return contract, work, stats
 
+
+# ---------------------------------------------------------------- services
+
+def build_services(cfg, fetched, green_work, area_union, snapshot):
+    parts, svc_stats = [], {}
+    for stype, d in cfg["services"].items():
+        if "tags" not in d:
+            continue
+        ((key, value),) = d["tags"].items()
+        feats = fetched[key]
+        sub = feats[feats[key].isin(value if isinstance(value, list) else [value])]
+        s = {"osm_features": int(len(sub))}
+        sub, ex = osm_utils.apply_exclusions(sub, d.get("exclude"))
+        s.update(ex)
+        ids = osm_utils.osm_ids(sub)                      # read from the (element, id) index, before reprojecting
+        points, outlines, dropped = osm_utils.to_points(sub.to_crs(28992), stype, ids)
+        s["other_geometry_dropped"] = dropped
+        points, dd = osm_utils.dedupe(points, outlines, cfg["dedupe"]["same_name_distance_m"])
+        s.update(dd)
+        keep = points.geometry.within(area_union)
+        s["outside_area_dropped"] = int((~keep).sum())
+        points = points[keep]
+        s["rows"] = int(len(points))
+        s["from_polygon"] = int(points["is_polygon"].sum())
+        if s["rows"] == 0:
+            raise SystemExit(f"no {stype} found: refusing to publish an incomplete product")
+        # same id format as the version M3 already published: '<osm element>/<osm id>:<service_type>'
+        points = points.assign(service_id=points["osm_key"] + ":" + stype)
+        svc_stats[stype] = s
+        parts.append(points[["service_id", "service_type", "name", "geometry"]])
+        print(stype, s, flush=True)
+
+    # green_space: representative points of large parks / recreation grounds (M0 decision).
+    # Uses the clipped polygons BEFORE overlap removal, so a park's size is its own full area.
+    gcfg = cfg["services"]["green_space"]
+    gw = green_work
+    if gcfg.get("types"):
+        gw = gw[gw["green_type"].isin(gcfg["types"])]
+    if gcfg.get("min_area_ha"):
+        gw = gw[gw["area_m2"] >= gcfg["min_area_ha"] * 10000]
+    gw = gw.reset_index(drop=True)
+    gs = gpd.GeoDataFrame(
+        {
+            "service_id": (gw["green_id"] + ":green_space").to_numpy(),
+            "service_type": "green_space",
+            "name": gw["name"].to_numpy(),
+        },
+        geometry=gw.geometry.representative_point().to_numpy(), crs=28992,
+    )
+    if gs.empty:
+        raise SystemExit("no green_space found: refusing to publish an incomplete product")
+    svc_stats["green_space"] = {"rows": int(len(gs)), "from": "green_public", "types": gcfg.get("types"),
+                                "min_area_ha": gcfg.get("min_area_ha"), "green_public_polygons": int(len(green_work))}
+
+    allsvc = pd.concat(parts + [gs], ignore_index=True)
+    svc = gpd.GeoDataFrame(
+        {
+            "service_id": allsvc["service_id"].astype("string"),
+            "service_type": allsvc["service_type"].astype("string"),
+            "name": allsvc["name"].astype("string"),
+            "snapshot_date": [pd.Timestamp(snapshot).date()] * len(allsvc),
+        },
+        geometry=gpd.GeoSeries(allsvc.geometry.values, crs=28992).force_2d().values, crs=28992,
+    )
+    svc = svc[["service_id", "service_type", "name", "geometry", "snapshot_date"]].reset_index(drop=True)
+    return svc, svc_stats
+
+
+# ---------------------------------------------------------------- main
 
 def main():
-    tile, area_rd, area_wgs = study_area()
-    src = OSM_SOURCE.format(v=ox.__version__)
-    common_notes = [
-        f"area: Golden Tile (12 H3 res 6 cells) + {BUFFER_M} m buffer, so services just outside the tile count",
-        "Golden Tile sample, not the full Randstad",
-        "raw Overpass results with all OSM tags kept in data/m1/bronze/osm_services/",
-    ]
+    cfg = load_config()
+    ov = cfg["overpass"]
+    osm_utils.setup(ov["timeout_s"])
+    tile = m1_utils.golden_tile()
+    poly, area = osm_utils.buffered_area(tile, cfg["area"]["buffer_km"])
+    area_union = area.iloc[0]
+    print("area with buffer km2:", round(float(area_union.area / 1e6)), flush=True)
 
-    services, s_stats = build_services(area_rd, area_wgs, None)
-    snapshot = osm_snapshot("service_")
-    qa = qa_vector(services, "services", "service_id")
+    # one Overpass request per OSM key (all values of that key together)
+    by_key = {}
+    for d in cfg["services"].values():
+        if "tags" in d:
+            ((key, value),) = d["tags"].items()
+            by_key.setdefault(key, set()).update(value if isinstance(value, list) else [value])
+    svc_files = []
+    fetched = {key: fetch_cached(f"service_{key}", {key: sorted(v)}, f"{key}={sorted(v)}", poly, ov, svc_files)
+               for key, v in by_key.items()}
+
+    green_tags = {}
+    for t in cfg["green_public"]["types"]:
+        green_tags.setdefault(t["key"], set()).add(t["value"])
+    green_files = []
+    green_raw = fetch_cached("green_public", {k: sorted(v) for k, v in green_tags.items()}, "green_public",
+                             poly, ov, green_files)
+
+    green, green_work, green_stats = build_green(green_raw, cfg["green_public"], area_union)
+    print("green_public:", green_stats, flush=True)
+    qa_green = qa_vector(green, "green_public", "green_id")
+
+    svc_snapshot = snapshot_of(svc_files + green_files)   # green_space points come from the green file
+    svc, svc_stats = build_services(cfg, fetched, green_work, area_union, svc_snapshot)
+    qa_svc = qa_vector(svc, "services", "service_id")
+    print("services by type:", svc["service_type"].value_counts().to_dict(), flush=True)
+
+    area_note = ("area: Golden Tile (12 contiguous H3 res 6 cells around Utrecht) buffered by "
+                 f"{cfg['area']['buffer_km']} km, so services just outside the tile count; sample, not the full Randstad")
+    raw_note = "raw Overpass results with all OSM tags kept in data/m1/bronze/osm_services/"
+
+    def common(snapshot):
+        return {"owner_module": OWNER, "crs": "EPSG:28992", "retrieval_date": str(snapshot),
+                "temporal_reference": f"OpenStreetMap snapshot {snapshot} (Overpass API, osmnx)",
+                "version": VERSION, "processing_version": PROCESSING_VERSION, "license": "ODbL 1.0"}
+
+    # ---- services release
+    h = svc_stats["hospital"]
     out = OUT / "services"
     out.mkdir(parents=True, exist_ok=True)
-    f = out / "services.parquet"
-    services.to_parquet(f)
-    write_release(out, f, {
-        "dataset_id": "silver/vector/services", "owner_module": OWNER, "source_id": src,
-        "crs": "EPSG:28992", "temporal_reference": f"OSM snapshot {snapshot}", "retrieval_date": snapshot,
-        "version": VERSION, "processing_version": PROCESSING_VERSION, "license": "ODbL 1.0",
-        "notes": common_notes + [
-            "tags: " + "; ".join(f"{k}={v}" for k, v in SERVICE_TAGS.items()),
-            "polygons/lines reduced to representative_point (always inside the shape)",
-            "service_id = '<osm element>/<osm id>:<service_type>' (one OSM object can carry two service types)",
-            "green_space here = leisure=park as access destinations; area-based green is silver/vector/green_public",
+    f_svc = out / "services.parquet"
+    svc.to_parquet(f_svc)
+    product = {
+        **common(svc_snapshot), "dataset_id": "silver/vector/services",
+        "source_id": "OpenStreetMap via the Overpass API: amenity=hospital|school|pharmacy, "
+                     f"shop={'|'.join(cfg['services']['grocery']['tags']['shop'])}; "
+                     "green_space = representative points of silver/vector/green_public",
+        "notes": [
+            "definitions are in config/services.yaml; " + ODBL,
+            area_note, raw_note,
+            "service_id = '<osm element>/<osm id>:<service_type>' (same format as the earlier M3 release) "
+            "so that one OSM object can be two services",
+            "polygons are converted to one representative point (always inside the shape); duplicates of the same "
+            "place are removed (a point inside a polygon of the same type, or the same name closer than "
+            f"{cfg['dedupe']['same_name_distance_m']} m); counts are in qa_report.json",
+            f"hospital: {h['osm_features']} OSM features; excluded "
+            f"{h.get('excluded_by_speciality', 0)} by healthcare:speciality (forensic_psychiatry, mental), "
+            f"{h.get('excluded_by_name', 0)} by name (Calamiteitenhospitaal) and "
+            f"{h.get('excluded_by_emergency', 0)} with emergency=no (M0: the services must reflect real emergency care)",
+            f"grocery = shop={'|'.join(cfg['services']['grocery']['tags']['shop'])} (M0: daily access, so small shops count too)",
+            f"green_space = representative points of green_public polygons of type {cfg['services']['green_space'].get('types')} "
+            f"with area >= {cfg['services']['green_space'].get('min_area_ha')} ha (M0 decision); "
+            "forests and gardens stay only in green_public",
         ],
-    }, {"dataset_id": "silver/vector/services", "generated_at": now_iso(), "run_mode": "sample",
-        "checks": {k: qa[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]}, "stats": s_stats})
-    print("services:", s_stats, flush=True)
+    }
+    qa_report = {
+        "dataset_id": "silver/vector/services", "generated_at": now_iso(), "run_mode": "sample",
+        "checks": {k: qa_svc[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]},
+        "stats": {"rows": qa_svc["rows"], "by_type": svc_stats},
+        "notes": [area_note],
+    }
+    write_release(out, f_svc, product, qa_report)
 
-    snapshot = osm_snapshot("green_")
-    green, g_stats = build_green(area_rd, area_wgs)
-    qa = qa_vector(green, "green_public", "green_id")
+    # ---- green_public release
+    green_snapshot = snapshot_of(green_files)
     out = OUT / "green_public"
     out.mkdir(parents=True, exist_ok=True)
-    f = out / "green_public.parquet"
-    green.to_parquet(f)
-    write_release(out, f, {
-        "dataset_id": "silver/vector/green_public", "owner_module": OWNER, "source_id": src,
-        "crs": "EPSG:28992", "temporal_reference": f"OSM snapshot {snapshot}", "retrieval_date": snapshot,
-        "version": VERSION, "processing_version": PROCESSING_VERSION, "license": "ODbL 1.0",
-        "notes": common_notes + [
-            "tags: " + "; ".join(f"{k}={v}" for k, v in GREEN_TAGS.items()),
-            "access=private / access=no removed (SCHEMA 1.9: access != private)",
-            "one row per OSM object; if an object has two green tags the first of park > garden > "
-            "recreation_ground > forest is kept",
-            "polygons clipped to the study area; area_m2 is the clipped area",
+    f_green = out / "green_public.parquet"
+    green.to_parquet(f_green)
+    product = {
+        **common(green_snapshot), "dataset_id": "silver/vector/green_public",
+        "source_id": "OpenStreetMap via the Overpass API: "
+                     + "|".join(f"{t['key']}={t['value']}" for t in cfg["green_public"]["types"])
+                     + " (access != private)",
+        "notes": [
+            "definitions are in config/services.yaml; " + ODBL,
+            area_note, raw_note,
+            "OSM features with access=private are excluded (SCHEMA 1.9); a feature with several tags gets the "
+            "first matching type in the order " + ", ".join(t["type"] for t in cfg["green_public"]["types"]),
+            "polygons clipped to the study area; area_m2 is the area after clipping and overlap removal",
             "overlaps removed (planar partition): where polygons overlap, the area goes to the highest rank "
-            "park > garden > recreation_ground > forest (then lowest green_id); sum(area_m2) equals the "
-            "dissolved green area, so area can be summed without double counting",
+            "(then lowest green_id); sum(area_m2) equals the dissolved green area, so areas can be summed "
+            "without double counting",
             "supersedes run 20261126T022201464Z-190f, whose polygons overlapped (5.62 km2 double counted)",
             "leisure=garden includes public gardens only when not tagged private; untagged private gardens "
             "may remain (OSM tagging limit)",
         ],
-    }, {"dataset_id": "silver/vector/green_public", "generated_at": now_iso(), "run_mode": "sample",
-        "checks": {k: qa[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]}, "stats": g_stats})
-    print("green_public:", g_stats, flush=True)
+    }
+    qa_report = {
+        "dataset_id": "silver/vector/green_public", "generated_at": now_iso(), "run_mode": "sample",
+        "checks": {k: qa_green[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]},
+        "stats": green_stats,
+        "notes": [area_note],
+    }
+    write_release(out, f_green, product, qa_report)
+    print("saved: data/m1/out/services and data/m1/out/green_public")
 
 
 if __name__ == "__main__":
