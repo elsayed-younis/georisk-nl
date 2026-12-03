@@ -16,12 +16,13 @@ registry_version: v1
 registry_status: approved
 approved_by: M0
 approved_on: "2026-12-03"
-decisions:                 # M0 decisions on the M4 proposals (2026-12-03)
-  - "polarity + interpretation_rule of all 19 indicators accepted as proposed"
-  - "rain_annual_mm, built_ratio, ndsm_p90, mean_height_m, building_volume_m3, pop_total, n_buildings = context (not scored)"
-  - "screening-only flood indicators (bluespot_max_m, bluespot_mean_m, flow_acc_p90) stay in the composite (flood domain)"
-  - "weights: equal across 5 domains, equal within each domain (config/weights.yaml)"
-  - "risk_class bins and colours as proposed (config/thresholds.yaml)"
+decisions:                 # M0 decisions on the M4 proposals (PR #18 review, 2026-12-03)
+  - "polarity approved as proposed: higher LST / NO2 / PM2.5 / imperviousness / hospital distance = worse; higher NDVI / canopy / green = better"
+  - "context only (not scored): rain_annual_mm (915-957 mm, negligible spatial variance), built_ratio, ndsm_p90, mean_height_m, building_volume_m3, pop_total, n_buildings"
+  - "flood indicators (bluespot_max_m, bluespot_mean_m, flow_acc_p90) in the flood domain and the composite; flood_domain_score exposed, labelled 'pluvial screening proxy (not hydrodynamic)'"
+  - "weights: equal across 5 domains (0.2); NO2 and PM2.5 averaged in Air; NDVI in Green (not paired with imperviousness in Heat)"
+  - "risk_class thresholds approved for v1 (livability 0..1, higher = better); class distribution reported in docs/MODEL_CARD.md"
+  - "publish only the scored table, after PR #18 is approved (no draft runs: the lake has no Delete)"
 
 indicators:
   # ── heat ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -63,7 +64,7 @@ indicators:
     polarity: higher_is_better
     visualization_rule: "sequential light->dark green, green = more vegetation; NaN = grey #bdbdbd"
     missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_ndvi_mean (0 where NaN)"
-    limitations: "water has negative NDVI and lowers the mean in waterside cells; private gardens count as green"
+    limitations: "water has negative NDVI and lowers the mean in waterside cells; private gardens count as green; weighted in the Green domain (rho -0.83 with imperv_frac, so never paired with it)"
     approval_status: approved
     version: v1
 
@@ -107,7 +108,7 @@ indicators:
     polarity: higher_is_worse
     visualization_rule: "sequential light->dark blue, dark = deeper; 0 = white (no depression); NaN = grey"
     missing_data_policy: "NaN kept (no fillna); 0 is a genuine zero (no depression); completeness = valid_pixel_frac_bluespot_max_m"
-    limitations: "Screening only (M2): static DEM fill, no sewer capacity, no rainfall event"
+    limitations: "pluvial screening proxy (not hydrodynamic): static DEM fill, no sewer capacity, no rainfall event (M2: Screening only)"
     approval_status: approved
     version: v1
 
@@ -121,7 +122,7 @@ indicators:
     polarity: higher_is_worse
     visualization_rule: "sequential light->dark blue; NaN = grey #bdbdbd"
     missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_bluespot_mean_m"
-    limitations: "Screening only (M2); strongly correlated with bluespot_max_m (weights split within flood domain)"
+    limitations: "pluvial screening proxy (not hydrodynamic), M2: Screening only; correlated with bluespot_max_m (rho 0.76), weight split within the flood domain"
     approval_status: approved
     version: v1
 
@@ -135,7 +136,7 @@ indicators:
     polarity: higher_is_worse
     visualization_rule: "sequential light->dark blue on log scale; NaN = grey #bdbdbd"
     missing_data_policy: "NaN kept (no fillna); completeness = valid_pixel_frac_flow_acc_p90"
-    limitations: "Screening only (M2): unfiltered DEM flow, ignores sewers and culverts; heavy-tailed"
+    limitations: "pluvial screening proxy (not hydrodynamic), M2: Screening only: unfiltered DEM flow, ignores sewers and culverts; heavy-tailed"
     approval_status: approved
     version: v1
 

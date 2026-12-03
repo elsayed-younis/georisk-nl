@@ -53,6 +53,9 @@ def validate(scoring, weights, thresholds, master_columns=None):
                 errs.append(f"weights.{dname}: unknown indicator {iid}")
             elif by_id[iid]["polarity"] == "context":
                 errs.append(f"weights.{dname}: {iid} is context and cannot be weighted")
+    for dname, label in (weights.get("domain_scores") or {}).items():
+        if dname not in doms or not str(label or "").strip():
+            errs.append(f"weights.domain_scores.{dname}: unknown domain or empty label")
     flat = [iid for d in doms.values() for iid in d["indicators"]]
     if len(set(flat)) != len(flat):
         errs.append("an indicator is weighted in more than one domain")
@@ -82,6 +85,19 @@ def composite_approved(inds, weights):
     by_id = {i["indicator_id"]: i for i in inds}
     return weights.get("methodology_status") == "approved" and all(
         is_scored(by_id[iid]) for iid in flat_weights(weights))
+
+
+def weighted_mean(scores, w):
+    """Weighted mean of the scores present per cell; NaN scores drop out and the weights renormalize (never 0)."""
+    S = pd.DataFrame({k: scores[k] for k in w}).astype("float64")
+    W = pd.DataFrame({k: np.where(S[k].notna(), v, 0.0) for k, v in w.items()}, index=S.index)
+    wsum = W.sum(axis=1)
+    return ((S * W).sum(axis=1, min_count=1) / wsum).where(wsum > 0).astype("float32")
+
+
+def domain_columns(weights):
+    """<domain>_domain_score column -> label, for the domains listed in weights.yaml domain_scores."""
+    return {f"{d}_domain_score": label for d, label in (weights.get("domain_scores") or {}).items()}
 
 
 # ── per-indicator rules ───────────────────────────────────────────────────────────────────────────────────
@@ -146,11 +162,9 @@ def build(master, scoring, weights, thresholds, model_version):
     composite = composite_approved(inds, weights)
     if composite:
         fw = flat_weights(weights)
-        S = pd.DataFrame({k: scores[k] for k in fw}).astype("float64")
-        W = pd.DataFrame({k: np.where(S[k].notna(), w, 0.0) for k, w in fw.items()}, index=S.index)
-        wsum = W.sum(axis=1)
-        # NaN scores are skipped (sum skipna) and their weight is 0 -> remaining weights renormalize
-        out["livability_score"] = ((S * W).sum(axis=1, min_count=1) / wsum).where(wsum > 0).astype("float32")
+        for d in weights.get("domain_scores") or {}:
+            out[f"{d}_domain_score"] = weighted_mean(scores, weights["domains"][d]["indicators"])
+        out["livability_score"] = weighted_mean(scores, fw)
         C = pd.DataFrame({k: comp[k] for k in fw}).astype("float64")
         wcomp = (C * pd.Series(fw)).sum(axis=1) / sum(fw.values())
         out["risk_class"] = classify(out["livability_score"], wcomp, thresholds)
@@ -159,7 +173,8 @@ def build(master, scoring, weights, thresholds, model_version):
     out["scaling_params"] = json.dumps(params, sort_keys=True)
     out["model_version"] = model_version
     info = {"composite_approved": composite, "scored_indicators": sorted(scores), "scaling_params": params,
-            "indicators": [i["indicator_id"] for i in inds]}
+            "indicators": [i["indicator_id"] for i in inds],
+            "column_labels": domain_columns(weights) if composite else {}}
     return out.sort_values("h3_id").reset_index(drop=True), info
 
 
@@ -167,15 +182,19 @@ def qa(master, table, scoring, weights):
     """Contract checks; returns dict with status PASS/FAIL."""
     inds = {i["indicator_id"]: i for i in scoring["indicators"]}
     m = master.set_index("h3_id").reindex(table["h3_id"])
-    score_cols = [c for c in table if c.endswith("_score") and c != "livability_score"]
+    dom_cols = [c for c in table if c.endswith("_domain_score")]
+    score_cols = [c for c in table if c.endswith("_score") and c != "livability_score" and c not in dom_cols]
+    approved = composite_approved(list(inds.values()), weights)
     comp_cols = [c for c in table if c.endswith("_completeness")]
     chk = {
         "rows_equal_master": len(table) == len(master),
         "h3_id_unique": bool(table["h3_id"].is_unique),
         "h3_ids_match_master": set(table["h3_id"]) == set(master["h3_id"]),
         "score_only_if_approved": all(is_scored(inds[c[:-6]]) for c in score_cols),
-        "livability_only_if_approved": ("livability_score" in table) == composite_approved(
-            list(inds.values()), weights),
+        "livability_only_if_approved": ("livability_score" in table) == approved,
+        "domain_scores_only_if_approved": set(dom_cols) == (set(domain_columns(weights)) if approved else set()),
+        "scores_in_0_1": bool(all(table[c].dropna().between(0, 1).all()
+                                  for c in score_cols + dom_cols + ["livability_score"] if c in table)),
         "risk_class_domain": bool(table["risk_class"].isin(RISK_CLASSES).all()),
         "completeness_in_0_1": bool(all(table[c].between(0, 1).all() for c in comp_cols)),
         # no fillna(0): every NaN in master is NaN in _value, and nothing else changes

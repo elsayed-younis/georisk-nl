@@ -34,16 +34,18 @@ SHA-256 against the run manifest.
 | `<id>_value` | master column as float32, NaN kept (19 indicators) |
 | `<id>_completeness` | 0..1 (19 indicators) |
 | `<id>_score` | 0..1, 1 = best; only approved indicators with polarity ≠ `context` (12) |
+| `flood_domain_score` | 0..1, 1 = best; weighted mean of the flood scores present — **pluvial screening proxy (not hydrodynamic)** |
 | `livability_score` | weighted mean of the scores present (only while the methodology is approved) |
 | `risk_class` | `low`/`moderate`/`elevated`/`high`/`unknown` from `thresholds.yaml` |
 | `scaling_params` | JSON (p1, p99, min, max, n) per non-context indicator |
 | `model_version` | `sha256(config/scoring.yaml)[:16]` |
 
 If any weighted indicator or the methodology goes back to `draft`, the gates in `scoring.py` drop the affected
-`_score` columns and `livability_score`, and every `risk_class` becomes `unknown` (ADR-014).
+`_score` columns, `flood_domain_score` and `livability_score`, and every `risk_class` becomes `unknown` (ADR-014).
 
 `product.json` also carries, for M5: `indicator_units`, `polarity`, `visualization_rule` per indicator, the effective
-`weights`, the `thresholds` and `risk_class_colors` (`config/thresholds.yaml`: sequential OrRd — low `#fef0d9`, moderate `#fdcc8a`,
+`weights` and `domains`, the `thresholds`, `column_labels` (`flood_domain_score` → "pluvial screening proxy (not
+hydrodynamic)") and `risk_class_colors` (`config/thresholds.yaml`: sequential OrRd — low `#fef0d9`, moderate `#fdcc8a`,
 elevated `#fc8d59`, high `#d7301f`, unknown `#bdbdbd` drawn hatched so missing never reads as low risk).
 
 ## 4. Indicators (`config/scoring.yaml`) — approved
@@ -52,12 +54,12 @@ elevated `#fc8d59`, high `#d7301f`, unknown `#bdbdbd` drawn hatched so missing n
 |---|---|---|---|
 | `lst_mean_c` | heat | higher_is_worse | hotter summer surface = more heat stress (surface, not air) |
 | `imperv_frac` | heat | higher_is_worse | more sealed surface = more heat retention + runoff |
-| `ndvi_mean` | heat | higher_is_better | more vegetation = more cooling |
+| `ndvi_mean` | green | higher_is_better | more vegetation = more cooling and green amenity |
 | `canopy_fraction` | heat | higher_is_better | more tree canopy = more shade |
 | `green_m2_per_capita` | green | higher_is_better | more public green per resident |
-| `bluespot_max_m` | flood | higher_is_worse | deeper depression = more ponding (screening only) |
-| `bluespot_mean_m` | flood | higher_is_worse | deeper mean ponding (screening only) |
-| `flow_acc_p90` | flood | higher_is_worse | more flow concentration (screening only) |
+| `bluespot_max_m` | flood | higher_is_worse | deeper depression = more ponding (pluvial screening proxy) |
+| `bluespot_mean_m` | flood | higher_is_worse | deeper mean ponding (pluvial screening proxy) |
+| `flow_acc_p90` | flood | higher_is_worse | more flow concentration (pluvial screening proxy) |
 | `no2_ugm3` | air | higher_is_worse | worse air quality |
 | `pm25_ugm3` | air | higher_is_worse | worse air quality |
 | `svc_hospital_m` | access | higher_is_worse | farther from a hospital |
@@ -72,15 +74,24 @@ elevated `#fc8d59`, high `#d7301f`, unknown `#bdbdbd` drawn hatched so missing n
 
 Not indicators: `pop_suppressed_squares`, `area_m2`, `coverage_fraction`, `h3_resolution` (QA / geometry).
 
-### Decisions (M0, 2026-12-03 — all M4 proposals accepted)
-1. Polarity / interpretation table above (ADR-013).
-2. `rain_annual_mm`, `built_ratio`, `ndsm_p90`, `mean_height_m`, `building_volume_m3`, `pop_total`, `n_buildings` are context.
-3. Screening-only flood indicators (`bluespot_*`, `flow_acc_p90`) stay in the composite (flood domain).
-4. Weights (`config/weights.yaml`): equal across 5 domains (0.2), equal within each domain.
-5. Thresholds (`config/thresholds.yaml`): livability ≥ 0.75 low, ≥ 0.50 moderate, ≥ 0.25 elevated, else high;
-   `unknown` if weighted completeness < 0.7.
+### Decisions (M0, PR #18 review, 2026-12-03)
+1. Polarity / interpretation table above approved as proposed (ADR-013).
+2. Context only: `rain_annual_mm` (915–957 mm, negligible spatial variance), `built_ratio`, `ndsm_p90`,
+   `mean_height_m`, `building_volume_m3`, `pop_total`, `n_buildings`.
+3. Flood indicators (`bluespot_*`, `flow_acc_p90`) are in the flood domain and the composite, so all 5 domains count;
+   the standalone `flood_domain_score` is exposed and labelled **"pluvial screening proxy (not hydrodynamic)"**.
+4. Weights (`config/weights.yaml`): 0.2 per domain for v1 interpretability. Collinearity is handled inside domains:
+   - Heat: `lst_mean_c`, `imperv_frac`, `canopy_fraction` (⅓ each)
+   - Flood: `bluespot_max_m`, `bluespot_mean_m`, `flow_acc_p90` (⅓ each)
+   - Air: `no2_ugm3`, `pm25_ugm3` averaged (½ each; ρ = 0.83, so Air is not double-counted)
+   - Access: `svc_hospital_m`, `pop_share_within_15min` (½ each)
+   - Green: `ndvi_mean`, `green_m2_per_capita` (½ each) — NDVI moved here so it is never paired with
+     imperviousness (ρ = −0.83) in one domain
+5. Thresholds (`config/thresholds.yaml`) approved for v1: livability ≥ 0.75 low, ≥ 0.50 moderate, ≥ 0.25 elevated,
+   else high; `unknown` if weighted completeness < 0.7. Class distribution checked in §6.
 6. `risk_class` colours (`config/thresholds.yaml → colors`).
-7. Scaling scope: p1/p99 are computed per run (Golden Tile now, full Randstad in prod); scores are not comparable
+7. Publish only the scored table, after PR #18 is approved (the lake has no Delete).
+8. Scaling scope: p1/p99 are computed per run (Golden Tile now, full Randstad in prod); scores are not comparable
    across scopes.
 
 Evidence used: `report_m4.py` (§9) lists, per indicator, NaN share, completeness, p1/p50/p99, cells
@@ -98,23 +109,32 @@ cut by winsorizing, near-constant / heavy-tail flags and the pairs with |Spearma
 5. **Risk class** (approved only): bins on `livability_score`; `unknown` when the score is NaN or the weighted
    completeness is below the threshold.
 
-## 6. Golden Tile results (master run `20261128T113713728Z-0464`, model_version `752b490c50059d10`)
+## 6. Golden Tile results (master run `20261128T113713728Z-0464`, model_version `cad694784ec4468b`)
 
-QA PASS · 4116 cells · 55 columns · `livability_score` mean 0.58 (min 0.24, median 0.57, max 0.93), no NaN.
+QA PASS · 4116 cells · 56 columns · no NaN in `livability_score` or `flood_domain_score`.
 
-| risk_class | cells |
-|---|---|
-| low | 164 |
-| moderate | 2316 |
-| elevated | 958 |
-| high | 1 |
-| unknown | 677 |
+| Score | min | p5 | median | p95 | max |
+|---|---|---|---|---|---|
+| `livability_score` | 0.25 | 0.45 | 0.62 | 0.80 | 0.94 |
+| `flood_domain_score` | 0.25 | — | 0.86 | — | 1.00 |
 
-- `unknown` = weighted completeness < 0.7: 671 of the 677 are **uninhabited cells** (`pop_total = 0`), where
-  `pop_share_within_15min` and `green_m2_per_capita` are undefined (weights 0.1 + 0.2 missing).
-- Fixed quarter thresholds put most cells in `moderate`; only 1 cell is `high` on this tile.
-- Correlated pairs (|ρ| ≥ 0.7): imperviousness × NDVI (−0.83), NO₂ × PM2.5 (0.83), LST × NDVI (−0.80),
-  bluespot max × mean (0.76), LST × imperviousness (0.76) — accepted with equal weights.
+| risk_class | cells | % | inhabited cells (`pop_total` > 0) |
+|---|---|---|---|
+| low | 475 | 11.5 | 120 |
+| moderate | 3067 | 74.5 | 1805 |
+| elevated | 487 | 11.8 | 320 |
+| high | **0** | 0.0 | 0 |
+| unknown | 87 | 2.1 | 0 |
+
+**Skew (flag for M0):** the fixed quarter bins compress the tile into `moderate` (74.5 %) and leave `high` empty —
+the lowest livability is 0.251, just above the 0.25 cut. A weighted mean of 12 MinMax scores clusters around the
+middle by construction, so absolute quarters rarely reach the tails. Options for v2 (needs a new approval): bins on
+livability quantiles of the study area, or narrower fixed bins. v1 keeps the approved bins.
+
+- `unknown` (87 cells) = weighted completeness < 0.7; all 87 are uninhabited cells (`pop_total = 0`) whose access
+  and green indicators are undefined. (Before NDVI moved to Green there were 677.)
+- Correlated pairs (|ρ| ≥ 0.7) and their handling: see §4 decision 4; LST × NDVI (−0.80) and LST × imperviousness
+  (0.76) remain across / inside Heat.
 
 ## 7. Missing data and M3 dependencies
 

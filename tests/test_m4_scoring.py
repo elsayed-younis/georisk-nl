@@ -134,6 +134,32 @@ def test_approved_writes_scores_livability_and_classes():
     assert sc.qa(m, t, s, w)["status"] == "PASS"
 
 
+def test_flood_domain_score_and_weights_layout():
+    m = master(40)
+    t, info = sc.build(m, SCORING, WEIGHTS, THRESHOLDS, "mv")
+    flood = WEIGHTS["domains"]["flood"]["indicators"]
+    exp = sum(t[f"{k}_score"].astype(float) * v for k, v in flood.items()) / sum(flood.values())
+    assert np.allclose(t["flood_domain_score"], exp, atol=1e-6)
+    assert info["column_labels"] == {"flood_domain_score": "pluvial screening proxy (not hydrodynamic)"}
+    heat, green = WEIGHTS["domains"]["heat"]["indicators"], WEIGHTS["domains"]["green"]["indicators"]
+    assert "ndvi_mean" in green and "imperv_frac" in heat and "ndvi_mean" not in heat
+    assert set(WEIGHTS["domains"]["air"]["indicators"].values()) == {0.5}
+    assert sc.qa(m, t, SCORING, WEIGHTS)["status"] == "PASS"
+
+
+def test_draft_has_no_domain_score():
+    ds, dw = draft()
+    t, info = sc.build(master(), ds, dw, THRESHOLDS, "mv")
+    assert "flood_domain_score" not in t and info["column_labels"] == {}
+
+
+def test_validate_rejects_unknown_domain_score():
+    w = copy.deepcopy(WEIGHTS)
+    w["domain_scores"] = {"water": "x"}
+    with pytest.raises(ValueError, match="domain_scores.water"):
+        sc.validate(SCORING, w, THRESHOLDS)
+
+
 def test_one_unapproved_weighted_indicator_blocks_composite():
     s, w = approved()
     next(i for i in s["indicators"] if i["indicator_id"] == "no2_ugm3")["approval_status"] = "draft"
@@ -146,10 +172,12 @@ def test_composite_renormalizes_over_present_indicators():
     s, w = approved()
     w["domains"] = {"a": {"weight": 0.5, "indicators": {"ndvi_mean": 1.0}},
                     "b": {"weight": 0.5, "indicators": {"lst_mean_c": 1.0}}}
+    w["domain_scores"] = {"b": "test label"}
     m = master()
     t, _ = sc.build(m, s, w, THRESHOLDS, "mv")
     row0 = t[t["h3_id"] == m.loc[0, "h3_id"]].iloc[0]         # lst NaN -> livability = ndvi score alone
     assert row0["livability_score"] == pytest.approx(row0["ndvi_mean_score"])
+    assert np.isnan(row0["b_domain_score"])                     # domain with no present score -> NaN, not 0
 
 
 def test_classify_bins_and_completeness_gate():

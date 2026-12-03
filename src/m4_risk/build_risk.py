@@ -63,6 +63,7 @@ def main():
         "scaling_params = Winsorize (p1, p99) + MinMax (min, max) per non-context indicator, computed on "
         + ("the Golden Tile (not comparable with prod)" if mode == "sample" else "the full Randstad"),
         "model_version = sha256(config/scoring.yaml)[:16]",
+        *[f"{c}: {label}" for c, label in info["column_labels"].items()],
     ]
     write_release(out, f, {
         "dataset_id": f"gold/{PRODUCT}", "owner_module": OWNER,
@@ -75,7 +76,8 @@ def main():
         "methodology_status": weights.get("methodology_status"), "approval_status": status,
         "indicator_units": {i: inds[i]["unit"] for i in inds},
         "polarity": {i: inds[i]["polarity"] for i in inds},
-        "weights": sc.flat_weights(weights), "thresholds": thresholds["livability_min"],
+        "weights": sc.flat_weights(weights), "domains": {d: list(v["indicators"]) for d, v in weights["domains"].items()},
+        "thresholds": thresholds["livability_min"], "column_labels": info["column_labels"],
         "risk_class_colors": thresholds["colors"], "visualization_rule": {i: inds[i]["visualization_rule"] for i in inds},
         "source_run_ids": {"master_table": source["run_id"]},
         "upstream_source_run_ids": master_meta.get("source_run_ids"),
