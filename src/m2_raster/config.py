@@ -42,10 +42,10 @@ GRID_SNAP_M = 30  # multiple of 5, 10 and 30 -> all native grids share one origi
 PROD_AOI_BOUNDS = (46752.0, 407884.0, 197632.0, 581000.0)
 PROD_AOI_MARGIN_M = 500
 
-# LST valid range in degrees C. M0 widened it to [-10, 70] (applies in prod);
-# the Golden Tile was published with [-10, 60] and is not re-run.
+# LST valid range in degrees C (SCHEMA v1.1, M0): [-10, 70] in sample and prod.
+# The Golden Tile lst_c was rebuilt on 26 Nov with this range (run 20261126T022416173Z-92b4).
 # Used by export_lst.py (LST_MIN, LST_MAX).
-LST_VALID_RANGE_C = {"sample": (-10.0, 60.0), "prod": (-10.0, 70.0)}[RUN_MODE]
+LST_VALID_RANGE_C = (-10.0, 70.0)
 
 # ---- local folders (data/ is git-ignored) ---------------------------------
 DATA = ROOT / "data" / "m2"

@@ -140,7 +140,7 @@ Listing check: 12 runs, each with `.tif`, sidecar, `product.json`, `qa_report.js
 ### Open points for M0
 
 - `ndvi` runtime (431 s) is above the 5-minute limit.
-- LST: closed. The 10 pixels above 60 °C are real; M0 widened the range to [-10, 70] (applies in prod; the Golden Tile is not re-run).
+- LST: closed. The 10 pixels above 60 °C are real; M0 widened the range to [-10, 70] (SCHEMA v1.1); `lst_c` was rebuilt on 26 Nov with it (0 pixels out of range).
 - `ndsm` maximum 175.9 m not verified.
 - `imperviousness` 2024 was downloaded manually (account required); the prod run needs a CLMS API or manual download for the whole Randstad.
 
