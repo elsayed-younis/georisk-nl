@@ -72,3 +72,33 @@ def test_report_flags_and_correlation(tmp_path, monkeypatch):
     assert {"a": "bluespot_max_m", "b": "bluespot_mean_m", "rho": 1.0} in rep["correlated_pairs"]
     md = (tmp_path / "out" / "indicator_diagnostics" / "report.md").read_text()
     assert "_score" not in md and "livability_score" not in md
+
+
+def test_prod_build_end_to_end_with_m3_d1_flag(tmp_path, monkeypatch):
+    """RUN_MODE=prod: prod notes and run_mode, and a master table from M3 PR #19 (extra bool column
+    ring_partly_outside_aoi, renamed missing reason) is accepted; publish_m4 plans it for prod only."""
+    src = tmp_path / "in" / "master_table"
+    src.mkdir(parents=True)
+    m = master(40)
+    m["ring_partly_outside_aoi"] = [i % 5 == 0 for i in range(40)]
+    m["missing_reason_green_m2_per_capita"] = pd.Series([None] * 40, dtype="string")
+    m.to_parquet(src / "master_table.parquet", index=False)
+    (src / "product.json").write_text(json.dumps({"license": "CC BY 4.0"}))
+    (src / "_source.json").write_text(json.dumps({"run_id": "prod-run", "run_mode": "prod"}))
+    monkeypatch.setattr(build_risk, "paths", lambda mode: (tmp_path / "in", tmp_path / "out", tmp_path / "work"))
+    monkeypatch.setenv("RUN_MODE", "prod")
+    build_risk.main()
+
+    out = tmp_path / "out" / build_risk.NAME
+    t = pd.read_parquet(out / f"{build_risk.NAME}.parquet")
+    prod = json.loads((out / "product.json").read_text())
+    qa = json.loads((out / "qa_report.json").read_text())
+    assert len(t) == 40 and qa["checks"]["status"] == "PASS" and qa["run_mode"] == "prod"
+    assert prod["notes"][0].startswith("Randstad prod (40 res 9 cells)")
+    assert any("computed on the full Randstad" in n for n in prod["notes"])
+    assert prod["source_run_ids"] == {"master_table": "prod-run"}
+    assert "ring_partly_outside_aoi" not in t                 # M4 carries only registry indicators
+    files, prev, skip = publish_m4.plan(out, [], supersede=False, mode="prod")
+    assert skip is None and prev is None
+    with pytest.raises(SystemExit, match="rebuild in this mode"):
+        publish_m4.plan(out, [], supersede=False, mode="sample")
