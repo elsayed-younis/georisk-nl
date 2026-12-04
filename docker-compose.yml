@@ -1,0 +1,49 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    container_name: georisk_postgis
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-georisk}
+      POSTGRES_USER: ${POSTGRES_USER:-georisk_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-georisk_dev_pw}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-georisk_admin} -d ${POSTGRES_DB:-georisk}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: infrastructure/Dockerfile.m5
+    container_name: georisk_api
+    env_file:
+      - .env
+    volumes:
+      - .:/app
+    depends_on:
+      postgis:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "m5_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  dashboard:
+    image: python:3.11-slim
+    container_name: georisk_dashboard
+    working_dir: /app/outputs/dashboard
+    volumes:
+      - .:/app
+    ports:
+      - "8080:8080"
+    command: ["python", "-m", "http.server", "8080"]
+
+volumes:
+  pgdata:

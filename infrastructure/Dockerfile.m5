@@ -1,0 +1,27 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq-dev gcc gdal-bin libgdal-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    azure-storage-blob \
+    python-dotenv \
+    pyyaml \
+    pandas \
+    pyarrow \
+    geopandas \
+    shapely \
+    pyproj \
+    h3 \
+    sqlalchemy \
+    geoalchemy2 \
+    psycopg2-binary \
+    fastapi \
+    uvicorn \
+    pytest \
+    httpx
+
+ENV PYTHONPATH=/app/src
