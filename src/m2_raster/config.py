@@ -36,6 +36,17 @@ NODATA = -9999.0
 DTYPE = "float32"
 GRID_SNAP_M = 30  # multiple of 5, 10 and 30 -> all native grids share one origin
 
+# ---- prod target area (design rev 2.4) -------------------------------------
+# Bounds of silver/aoi/randstad_land (M1, run 20261121T212022536Z-0afb),
+# (minx, miny, maxx, maxy) in EPSG:28992, measured from the parquet.
+PROD_AOI_BOUNDS = (46752.0, 407884.0, 197632.0, 581000.0)
+PROD_AOI_MARGIN_M = 500
+
+# LST valid range in degrees C (SCHEMA v1.1, M0): [-10, 70] in sample and prod.
+# The Golden Tile lst_c was rebuilt on 26 Nov with this range (run 20261126T022416173Z-92b4).
+# Used by export_lst.py (LST_MIN, LST_MAX).
+LST_VALID_RANGE_C = (-10.0, 70.0)
+
 # ---- local folders (data/ is git-ignored) ---------------------------------
 DATA = ROOT / "data" / "m2"
 BRONZE = DATA / "bronze"
@@ -87,6 +98,30 @@ def golden_tile():
     }
 
 
+def prod_bbox():
+    """AOI bounds + margin, snapped outward to GRID_SNAP_M (EPSG:28992).
+
+    Pure computation, no I/O. Expected: (46230, 407370, 198150, 581520).
+    """
+    minx, miny, maxx, maxy = PROD_AOI_BOUNDS
+    m = PROD_AOI_MARGIN_M
+    return _snap_out((minx - m, miny - m, maxx + m, maxy + m))
+
+
+def target_area():
+    """Area every export script should process, chosen by RUN_MODE.
+
+    sample -> the Golden Tile (unchanged). prod -> blocked until M0 gives the go
+    (use prod_bbox() directly only for planning and checks).
+    """
+    if RUN_MODE == "sample":
+        return golden_tile()
+    raise NotImplementedError(
+        "RUN_MODE=prod is not enabled: waiting for M0's go "
+        "(see docs/m2_prod_design.md section 3)."
+    )
+
+
 if __name__ == "__main__":
     t = golden_tile()
     lo, hi = t["expected_area_km2_range"]
@@ -98,3 +133,8 @@ if __name__ == "__main__":
     print("bbox 28992    :", t["bbox"])
     print("bbox size km  :", round(w, 1), "x", round(h, 1))
     print("data folder   :", DATA)
+    pb = prod_bbox()
+    pw, ph = pb[2] - pb[0], pb[3] - pb[1]
+    print("prod bbox     :", pb, f"({pw / 1000:.1f} x {ph / 1000:.1f} km)")
+    for res in (5, 10, 30):
+        print(f"prod pixels {res:>2} m:", f"{(pw / res) * (ph / res) / 1e6:.0f} M")

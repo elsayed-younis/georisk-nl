@@ -17,13 +17,14 @@ import ee
 import numpy as np
 import rasterio
 
-from config import BRONZE, CRS, NODATA, RUN_MODE, SILVER, WORK, golden_tile
+from config import (BRONZE, CRS, LST_VALID_RANGE_C, NODATA, RUN_MODE, SILVER, WORK,
+                    golden_tile)
 from gee_utils import download_mosaic
 from raster_utils import check_raster, write_cog, write_sidecar
 
 RES = 30
 START, END = "2022-01-01", "2027-01-01"  # filtered to Jun-Aug below
-LST_MIN, LST_MAX = -10.0, 70.0           # SCHEMA.md v1.1 section 2.1 (widened from 60)
+LST_MIN, LST_MAX = LST_VALID_RANGE_C  # SCHEMA.md v1.1 section 2.1
 
 
 def mask_clouds(img):

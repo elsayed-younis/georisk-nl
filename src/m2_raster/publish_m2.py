@@ -18,6 +18,7 @@ import argparse
 import json
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import rasterio
 
@@ -111,14 +112,50 @@ def refresh_imperviousness_sidecar(tif):
     )
 
 
-def build(name):
+# Products whose prod provenance is not settled yet: upload refused even with --confirm-prod.
+PROD_BLOCKED = {
+    "imperviousness": "source_id/notes still describe the Golden Tile manual download (prod must use CLMS API)",
+    "lst_c": "prod LST source (GEE vs Planetary Computer) is waiting for M0",
+}
+
+
+def check_upload_gate(args, run_mode):
+    """Raise SystemExit for any flag combination that must not reach the lake."""
+    if args.prod:
+        if not args.src_root:
+            raise SystemExit("--prod needs --src-root")
+    elif args.src_root:
+        raise SystemExit("--src-root only works with --prod")
+    if args.confirm_prod and not (args.prod and args.upload):
+        raise SystemExit("--confirm-prod only works with --prod --upload")
+    if not args.upload:
+        return
+    if not args.prod:
+        if run_mode != "sample":
+            raise SystemExit("upload refused: RUN_MODE is not 'sample' (use --prod for prod products)")
+        return
+    if not args.confirm_prod:
+        raise SystemExit("prod upload refused: add --confirm-prod (only after M0's go)")
+    if run_mode != "prod":
+        raise SystemExit("prod upload refused: RUN_MODE must be 'prod'")
+    if not args.only:
+        raise SystemExit("prod upload refused: one product at a time (--only <name>)")
+    if args.only in PROD_BLOCKED:
+        raise SystemExit(f"prod upload refused for {args.only}: {PROD_BLOCKED[args.only]}")
+
+
+def build(name, src_root=None, prod=False):
     src_id, lic, vmin, vmax, kw = PRODUCTS[name]
     folder = SILVER / name
+    if src_root is not None:  # prod dry run: products live outside silver
+        src_root = Path(src_root)
+        folder = src_root / name if (src_root / name / f"{name}.tif").exists() else src_root
+    run_mode = "prod" if prod else RUN_MODE
     tif = folder / f"{name}.tif"
     side = folder / f"{name}.json"
     if not tif.exists():
         raise SystemExit(f"{name}: missing {tif.name} in {folder}")
-    if name == "imperviousness":
+    if name == "imperviousness" and not prod:
         side = refresh_imperviousness_sidecar(tif)
     if not side.exists():
         raise SystemExit(f"{name}: missing sidecar {side.name} in {folder}")
@@ -144,11 +181,11 @@ def build(name):
         crs, dtype, nodata = str(ds.crs), ds.dtypes[0], ds.nodata
 
     notes = list(NOTES.get(name, []))
-    if RUN_MODE == "sample":
+    if run_mode == "sample":
         notes.append("Golden Tile sample extract only, not the full Randstad.")
 
     now = datetime.now(timezone.utc)
-    out = WORK / "publish" / name
+    out = WORK / ("publish_prod" if prod else "publish") / name
     out.mkdir(parents=True, exist_ok=True)
 
     product = {
@@ -168,7 +205,7 @@ def build(name):
     qa = {
         "dataset_id": product["dataset_id"],
         "generated_at": now.isoformat(),
-        "run_mode": RUN_MODE,
+        "run_mode": run_mode,
         "status": raster_qa["status"],
         "checks": {
             "cog_valid": raster_qa["cog_valid"],
@@ -182,11 +219,13 @@ def build(name):
         "stats": stats,
         "notes": notes,
     }
+    if prod:
+        qa["source_dir"] = str(folder)
     extra_files = {"ndsm": ("ndsm_qa_notes", "ndsm_qa_notes.json"),
                    "lst_c": ("lst_qa_notes", "lst_qa_notes.json")}
     if name in extra_files:
         key, fname = extra_files[name]
-        n = WORK / fname
+        n = (folder if prod else WORK) / fname
         if n.exists():
             qa[key] = json.loads(n.read_text(encoding="utf-8"))
         else:
@@ -202,23 +241,26 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--upload", action="store_true")
     ap.add_argument("--only", default=None)
+    ap.add_argument("--prod", action="store_true", help="prod products (dry run unless --upload --confirm-prod)")
+    ap.add_argument("--confirm-prod", action="store_true", help="only after M0 go")
+    ap.add_argument("--src-root", default=None,
+                    help="folder with the prod products (<root>/<name>/<name>.tif or <root>/<name>.tif)")
     args = ap.parse_args()
 
     names = [args.only] if args.only else list(PRODUCTS)
     for n in names:
         if n not in PRODUCTS:
             raise SystemExit(f"unknown product {n}")
-    if args.upload and RUN_MODE != "sample":
-        raise SystemExit("upload refused: RUN_MODE is not 'sample' (prod needs M0 approval)")
+    check_upload_gate(args, RUN_MODE)
 
     sys.path.insert(0, str(ROOT / "src"))
     print(f"RUN_MODE={RUN_MODE}  mode={'UPLOAD' if args.upload else 'DRY RUN'}\n")
 
     for n in names:
-        marker = WORK / "publish" / n / "published_manifest.json"
+        marker = WORK / ("publish_prod" if args.prod else "publish") / n / "published_manifest.json"
         if args.upload and marker.exists():
             raise SystemExit(f"{n}: already published (see {marker}). Re-upload refused: new run_id, no Delete.")
-        files, product, stats, rqa = build(n)
+        files, product, stats, rqa = build(n, args.src_root, args.prod)
         print(f"[{n}] checks OK  valid={rqa['valid_pixel_pct']}%  "
               f"min/mean/max={rqa['stats'].get('min')}/{rqa['stats'].get('mean')}/{rqa['stats'].get('max')}  "
               f"sha256={product['checksum_sha256'][:12]}...")
@@ -233,7 +275,7 @@ def main():
         marker.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(f"   published -> {manifest['prefix']}  (run_id={manifest['run_id']})")
 
-    print("\ndone." if args.upload else "\ndry run done. JSONs in data/m2/work/publish/<name>/")
+    print("\ndone." if args.upload else f"\ndry run done. JSONs in data/m2/work/{'publish_prod' if args.prod else 'publish'}/<name>/")
 
 
 if __name__ == "__main__":

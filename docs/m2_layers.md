@@ -41,7 +41,7 @@ Owner: M2 (Raster & Remote Sensing Engineer) · Contract: `docs/SCHEMA.md` §2 (
 
 **ndvi** — Sentinel-2 SR Harmonized, SCL masks classes 3, 8, 9, 10, 11, summer median 2022–2026. Download is split into 16 GEE windows (memory limit).
 
-**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL`; summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). Pixels outside the contract range [-10, 70] °C (SCHEMA v1.1) are set to **NoData, not clipped**. The first run (GEE, 21 Nov) used [-10, 60] and set 10 real hot-roof pixels (max 62.36 °C) to NoData; on 26 Nov `lst_c` was rebuilt with `export_lst_pc.py` (same USGS Landsat C2 L2 Tier 1 data read from Microsoft Planetary Computer, no GEE account needed; same mask, formula and summer median; 137 scenes vs 148 in the GEE catalogue): 0 pixels out of range, max 61.48 °C. Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`. The location was not inspected on the ground.
+**lst_c** — `ST_B10 × 0.00341802 + 149.0 − 273.15`; cloud/shadow masked with `QA_PIXEL` (bits 0, 3 and 4 are masked; bits 1 and 2 are not masked, a decision whose effect was not measured); summer median. Native TIRS is 100 m, delivered at 30 m, so the effective resolution is coarser than 30 m (stated in the sidecar). Pixels outside the contract range [-10, 70] °C (SCHEMA v1.1) are set to **NoData, not clipped**. The first run (GEE, 21 Nov) used [-10, 60] and set 10 of 622,498 pixels (60.01 to 62.36 °C, maximum at RD (127275, 456825)) to NoData; these were checked on the maps and are real factory roofs. On 26 Nov `lst_c` was rebuilt with `export_lst_pc.py` (same USGS Landsat C2 L2 Tier 1 data read from Microsoft Planetary Computer, no GEE account needed; same mask, formula and summer median; 137 scenes vs 148 in the GEE catalogue): 0 pixels out of range, max 61.48 °C. Details in `data/m2/work/lst_qa_notes.json`, embedded in `qa_report.json`.
 
 **water_mask** — water where SCL = 6 in ≥ 50% of valid summer observations.
 
@@ -123,7 +123,7 @@ In `RUN_MODE=sample`, `lake.publish` writes to `silver/samples/rasters/<name>/ru
 | Product | run_id |
 |---|---|
 | ndvi | `20261121T150438881Z-025a` |
-| lst_c | `20261121T150528946Z-a050` |
+| lst_c | `20261126T022416173Z-92b4` |
 | water_mask | `20261121T150537556Z-e1d8` |
 | rain_annual_mm | `20261121T150542637Z-167d` |
 | rain_max_daily_mm | `20261121T150547628Z-3f93` |
@@ -140,7 +140,7 @@ Listing check: 12 runs, each with `.tif`, sidecar, `product.json`, `qa_report.js
 ### Open points for M0
 
 - `ndvi` runtime (431 s) is above the 5-minute limit.
-- LST: 10 pixels above 60 °C became NoData (contract range); if the values are real, the range may need widening.
+- LST: closed. The 10 pixels above 60 °C are real; M0 widened the range to [-10, 70] (SCHEMA v1.1); `lst_c` was rebuilt on 26 Nov with it (0 pixels out of range).
 - `ndsm` maximum 175.9 m not verified.
 - `imperviousness` 2024 was downloaded manually (account required); the prod run needs a CLMS API or manual download for the whole Randstad.
 
