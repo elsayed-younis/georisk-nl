@@ -28,6 +28,7 @@ raster:
   bluespot_depth:    {run_id: 20261121T150919186Z-7f23}
   canopy_fraction:   {run_id: 20261121T150954922Z-dae0}
   imperviousness:    {run_id: 20261121T151008131Z-ac62}
+  dtm:               {run_id: null}                       # AHN DTM 5 m (M2 intermediate, not published): local rebuild -> local:<sha> until M2 publishes it
 
 # ═══════════════════════════════════════════════════════════
 # prod (RUN_MODE=prod): full Randstad, read from silver/<product>/run_id=<id>/ (no samples/ prefix)
@@ -56,3 +57,4 @@ prod:
     bluespot_depth:    {run_mode: prod, run_id: null}
     canopy_fraction:   {run_mode: prod, run_id: null}
     imperviousness:    {run_mode: prod, run_id: null}
+    dtm:               {run_mode: prod, run_id: null}

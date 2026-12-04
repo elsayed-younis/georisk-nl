@@ -47,6 +47,12 @@ RASTER_COLS = {
     "rain_annual_mm":  ("rain_annual_mm", "touched", "mean", 1.0),
 }
 
+# terrain (3D hex view, downstream neighbour): AHN DTM 5 m, the grid bluespot_depth and flow_acc were built on.
+# Both columns share one set of coverage columns (suffix "dem"), since they read the same pixels.
+DEM_RASTER, DEM_MODE, DEM_KEY = "dtm", "weighted", "dem"
+DEM_COLS = {"dem_mean_m": "mean", "dem_min_m": "min"}
+RASTERS = sorted({v[0] for v in RASTER_COLS.values()} | {DEM_RASTER})
+
 AGGREGATION = {
     "area_m2": "hexagon area in EPSG:28992",
     "coverage_fraction": "share of hexagon inside silver/aoi/randstad_land",
@@ -73,6 +79,14 @@ for col, (r, mode, stat, scale) in RASTER_COLS.items():
                         f"inclusion={mode}" + (" (all_touched=True)" if mode == "touched" else "")
                         + (f", x{scale}" if scale != 1 else "")
                         + (", buildings masked with silver/vector/buildings" if col == "canopy_fraction" else ""))
+for col, stat in DEM_COLS.items():
+    AGGREGATION[col] = (f"{DEM_RASTER}: {stat} over pixels, inclusion={DEM_MODE} (coverage-weighted, not all_touched); "
+                        f"coverage in valid_pixel_frac_{DEM_KEY} / n_contrib_{DEM_KEY} / missing_reason_{DEM_KEY}")
+AGGREGATION["downstream_h3_id"] = (
+    "among the cell's 6 res 9 neighbours (h3.grid_disk k=1 minus the cell) that are master_table rows with non-NULL "
+    "dem_min_m: the one with the lowest dem_min_m (ties -> smallest h3_id), only if strictly lower than the cell's "
+    "dem_min_m; NULL if the cell is a local sink (missing_reason local_sink) or its own dem_min_m is NULL "
+    "(dem_not_available). Strictly decreasing, so following it never loops")
 
 
 def load_vectors():
@@ -92,7 +106,7 @@ def load_vectors():
     acc = pd.read_parquet(vector_path("hospital_drive"))
     G = ox.load_graphml(vector_path("road_graph_drive"))
     present, missing = [], []
-    for r in sorted({v[0] for v in RASTER_COLS.values()}):
+    for r in RASTERS:
         (present if raster_path(r).exists() else missing).append(r)
     for r in missing:
         print(f"WARNING: input raster {r} not available -> its columns are NULL "
@@ -252,7 +266,47 @@ def raster_columns(cells, rasters, bld):
         out[f"valid_pixel_frac_{col}"] = frac.astype("float32")
         out[f"n_contrib_{col}"] = ncon
         out[f"missing_reason_{col}"] = np.where(np.isnan(vals[name]), "no_valid_pixels", None)
+    out = pd.concat([out, dem_columns(cells, rasters)], axis=1)
     return out
+
+
+def dem_columns(cells, rasters):
+    """dem_mean_m / dem_min_m from the DTM, one set of coverage columns for both (they read the same pixels)."""
+    out = pd.DataFrame(index=cells["h3_id"])
+    if DEM_RASTER not in rasters:
+        for col in DEM_COLS:
+            out[col] = np.full(len(cells), np.nan, dtype="float32")
+        out[f"valid_pixel_frac_{DEM_KEY}"] = np.zeros(len(cells), dtype="float32")
+        out[f"n_contrib_{DEM_KEY}"] = np.zeros(len(cells), dtype="int32")
+        out[f"missing_reason_{DEM_KEY}"] = "input_raster_not_available"
+        return out
+    arr, meta = rasters[DEM_RASTER]
+    px = zonal.pixel_arrays(arr, meta, cells)
+    vals, frac, ncon = zonal.cell_stats(px, cells, meta["nodata"], meta["res"] ** 2, DEM_MODE,
+                                        list(DEM_COLS.values()))
+    for col, stat in DEM_COLS.items():
+        out[col] = vals[stat].astype("float32")
+    out[f"valid_pixel_frac_{DEM_KEY}"] = frac.astype("float32")
+    out[f"n_contrib_{DEM_KEY}"] = ncon
+    out[f"missing_reason_{DEM_KEY}"] = np.where(np.isnan(vals["mean"]), "no_valid_pixels", None)
+    return out
+
+
+def downstream(table):
+    """downstream_h3_id over the whole table (needs neighbours in other tiles, so it runs after the tiles are joined).
+    Neighbours outside the table or with NULL dem_min_m are ignored; ties go to the smallest h3_id."""
+    z = dict(zip(table["h3_id"], table["dem_min_m"].astype("float64")))
+    down, reason = [], []
+    for hid in table["h3_id"]:
+        own = z[hid]
+        if np.isnan(own):
+            down.append(None); reason.append("dem_not_available"); continue
+        nb = sorted((z[n], n) for n in h3.grid_disk(hid, 1) if n != hid and n in z and not np.isnan(z[n]))
+        if nb and nb[0][0] < own:
+            down.append(nb[0][1]); reason.append(None)
+        else:
+            down.append(None); reason.append("local_sink")
+    return pd.Series(down, index=table.index, dtype="string"), pd.Series(reason, index=table.index, dtype="string")
 
 
 def compute(cells, inp, universe):
@@ -273,7 +327,7 @@ def compute(cells, inp, universe):
 
 # ---- tile driver (prod design step 3) ------------------------------------------------------------------------
 GREEN_BUFFER_M = 1000      # a k=1 ring reaches ~1.5 cell widths (~525 m at res 9) beyond its cell; 1 km is safe
-TILE_CACHE_VERSION = 1     # bump when the per-tile output format changes
+TILE_CACHE_VERSION = 2     # bump when the per-tile output format changes (2: dem columns)
 
 
 def _subset(gdf, geom):
@@ -395,7 +449,7 @@ def golden_cross_check(table, sample):
     common = a.index.intersection(b.index)
     out = {"cells_compared": int(len(common))}
     for c in ORDER[4:]:
-        if c not in a or c not in b or not len(common):
+        if c not in a or c not in b or not len(common) or not pd.api.types.is_numeric_dtype(a[c]):
             continue
         x, y = a.loc[common, c].astype("float64"), b.loc[common, c].astype("float64")
         both = x.notna() & y.notna()
@@ -405,6 +459,47 @@ def golden_cross_check(table, sample):
                   "abs_diff_p95": round(float(d.quantile(0.95)), 6) if len(d) else None,
                   "abs_diff_max": round(float(d.max()), 6) if len(d) else None}
     return out
+
+
+def terrain_checks(table):
+    """downstream_h3_id: every value is a res 9 neighbour that is a row of the table, and following it never loops.
+    Plus the terrain numbers for the qa_report (NULL DEM, sinks, ranges in metres)."""
+    ids = set(table["h3_id"])
+    nxt = {h: d for h, d in zip(table["h3_id"], table["downstream_h3_id"]) if not pd.isna(d)}
+    is_nb = all(h3.get_resolution(d) == RES and d in ids and d != h and h3.grid_distance(h, d) == 1
+                for h, d in nxt.items())
+    z = dict(zip(table["h3_id"], table["dem_min_m"].astype("float64")))
+    strictly_down = all(z[d] < z[h] for h, d in nxt.items())
+    done, cycle_free, longest = {}, True, 0     # done: cell -> cells on its downstream path (itself included)
+    for start in nxt:
+        path, on_path, h = [], set(), start
+        while h in nxt and h not in done:
+            if h in on_path:
+                cycle_free = False
+                break
+            path.append(h); on_path.add(h)
+            h = nxt[h]
+        if not cycle_free:
+            break
+        n = done.get(h, 1)                      # h is a terminal cell (no downstream) or already measured
+        for c in reversed(path):
+            n += 1
+            done[c] = n
+        longest = max(longest, n)
+    dem = table["dem_mean_m"].notna()
+    n = len(table)
+    stats = {
+        "dem_null_pct": round(100 * float((~dem).mean()), 3),
+        "downstream_sink_pct": round(100 * float((table["missing_reason_downstream_h3_id"] == "local_sink").sum()) / n, 3),
+        "downstream_sink_pct_of_dem_cells": round(100 * float(
+            (table["missing_reason_downstream_h3_id"] == "local_sink").sum()) / max(int(dem.sum()), 1), 3),
+        "downstream_longest_path_cells": int(longest),
+        "dem_min_m_range": [round(float(table["dem_min_m"].min()), 3), round(float(table["dem_min_m"].max()), 3)],
+        "dem_mean_m_range": [round(float(table["dem_mean_m"].min()), 3), round(float(table["dem_mean_m"].max()), 3)],
+        "dem_mean_m_p1_p99": [round(float(table["dem_mean_m"].quantile(q)), 3) for q in (0.01, 0.99)],
+    }
+    return {"downstream_is_neighbour_in_table": bool(is_nb), "downstream_strictly_lower": bool(strictly_down),
+            "downstream_cycle_free": bool(cycle_free)}, stats
 
 
 def master_notes(mode, n_cells, n_tiles):
@@ -420,6 +515,8 @@ def master_notes(mode, n_cells, n_tiles):
             "valid_pixel_frac_canopy_fraction is computed on the non-building area",
             "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
             "source_run_ids values 'local:<sha>' mark inputs not yet published to the lake",
+            "dem_*: AHN DTM 5 m (the grid of bluespot_depth / flow_acc); downstream_h3_id ignores neighbours outside "
+            "the Golden Tile, so edge cells may be reported as local_sink when their lower neighbour lies outside",
         ]
     return [
         f"Randstad prod: {n_cells} res 9 cells overlapping silver/aoi/randstad_land, processed in {n_tiles} res 5 "
@@ -433,18 +530,22 @@ def master_notes(mode, n_cells, n_tiles):
         "coast / AOI-border cells: raster pixels outside the AOI (+500 m) are NoData and lower valid_pixel_frac_*; "
         "see qa_report stats.cells_valid_pixel_frac_lt_0_5",
         "water_mask and rain_max_daily_mm are not in SCHEMA 3.1 and are not aggregated",
+        "dem_*: AHN DTM 5 m (the grid of bluespot_depth / flow_acc); downstream_h3_id ignores neighbours outside "
+        "the AOI, so coast / AOI-border cells may be reported as local_sink",
     ]
 
 
 ORDER = ["h3_id", "h3_resolution", "area_m2", "coverage_fraction", "pop_total", "pop_suppressed_squares",
          "n_buildings", "built_ratio", "mean_height_m", "building_volume_m3", *RASTER_COLS,
-         "svc_hospital_m", "pop_share_within_15min", "green_m2_per_capita"]
+         "svc_hospital_m", "pop_share_within_15min", "green_m2_per_capita", *DEM_COLS, "downstream_h3_id"]
 
 
 FLAGS = ["ring_partly_outside_aoi"]   # bool, D1: the cell's k=1 ring has neighbours outside the study area
 
 
 def finalize(df, run_ids):
+    df = df.sort_values("h3_id").reset_index(drop=True)
+    df["downstream_h3_id"], df["missing_reason_downstream_h3_id"] = downstream(df)
     vals = [c for c in ORDER]
     frac = sorted(c for c in df if c.startswith("valid_pixel_frac_"))
     ncon = sorted(c for c in df if c.startswith("n_contrib_"))
@@ -512,7 +613,10 @@ def main():
     checks["local_inputs"] = local
     if prod and local:
         checks["status"] = "INCOMPLETE"
+    tchk, tstats = terrain_checks(mono)
+    checks.update(tchk)
     assert checks["unique_id"] and checks["h3_valid_res9"] and checks["population_conserved"], checks
+    assert all(tchk.values()), tchk
     assert not prod or checks["covers_universe"], checks
 
     nulls = {c: int(mono[c].isna().sum()) for c in ORDER[4:]}
@@ -527,6 +631,7 @@ def main():
         "green_public_dissolved_km2": round(float(inp["green"].geometry.union_all().area) / 1e6, 4),
         "cells_valid_pixel_frac_lt_0_5": edge_cells(mono),
         "cells_ring_partly_outside_aoi": int(mono["ring_partly_outside_aoi"].sum()),
+        "terrain": tstats,
     }
     if prod:
         stats["population_pct_diff_by_tile"] = per_tile
@@ -571,7 +676,7 @@ def main():
         "checks": {"status": "PASS", "identificatie_unique": True,
                    "h3_in_master_table": bool(bmap["h3_id"].isin(set(mono["h3_id"])).all())},
         "stats": {"rows": len(bmap), "buildings_in_input": len(inp["bld"])}})
-    print(json.dumps({"checks": checks, "nulls": nulls}, indent=1, default=str))
+    print(json.dumps({"checks": checks, "nulls": nulls, "terrain": tstats}, indent=1, default=str))
     print(f"done in {time.time() - t0:.0f} s")
 
 

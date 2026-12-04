@@ -9,5 +9,8 @@ python-dotenv
 azure-storage-blob
 duckdb
 h3
+osmnx
+scipy
+pyyaml
 jupyterlab
 matplotlib

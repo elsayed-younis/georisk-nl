@@ -158,6 +158,7 @@ Serialized `networkx` graph (pickle or GraphML).
 | `silver/rasters/rain_max_daily_mm` | ERA5-Land Daily (p95 >=1mm, 2022-2025) | 9000 m | 9000 m | mm | ≥0 (ADR-018) |
 | `silver/rasters/canopy_fraction` | nDSM (buildings NOT removed) | 10 m | 10 m | 0..1 | [0, 1] |
 | `silver/rasters/imperviousness` | Copernicus HRL IMD (latest/2024; 2018 rejected) | 10 m | 10 m | % | [0, 100] |
+| `silver/rasters/dtm` | AHN DTM (PDOK WCS, gap-filled) | 0.5 m | 5 m | m NAP | real (same 5 m grid as `flow_acc`/`bluespot_depth`; input to M3 terrain) |
 
 ### 2.2 Mandatory sidecar JSON fields
 `source_resolution_m`, `output_resolution_m`, `resampling_method`, `pixel_grid_origin`, `nodata`, `crs`, `acquisition_period`, `processing_steps[]`, `effective_resolution_note`, `checksum_sha256`.
@@ -196,6 +197,9 @@ Serialized `networkx` graph (pickle or GraphML).
 | pop_share_within_15min | float32 | 0..1 | population-weighted |
 | green_m2_per_capita | float32 | m²/person | ring k=1; ring cells outside the AOI count as 0 pop / 0 green (prod, M3 D1) |
 | ring_partly_outside_aoi | bool | — | the k=1 ring has neighbours outside the study area (M3 D1) |
+| dem_mean_m | float32 | m NAP | AHN DTM 5 m (grid of `bluespot_depth` / `flow_acc`), coverage-weighted mean (not `all_touched`) |
+| dem_min_m | float32 | m NAP | minimum DTM pixel of the cell, same inclusion; coverage in `valid_pixel_frac_dem`, `n_contrib_dem`, `missing_reason_dem` (shared by both dem columns) |
+| downstream_h3_id | string | — | res 9 neighbour (`grid_disk` k=1, cell excluded) with the lowest `dem_min_m`, only if strictly lower than the cell's; ties → smallest `h3_id`; neighbours outside the table or with NULL DEM ignored. NULL with `missing_reason_downstream_h3_id` = `local_sink` or `dem_not_available`. Never loops |
 | valid_pixel_frac_<x> | float32 | 0..1 | **mandatory per raster indicator** |
 | n_contrib_<x> | int32 | n | contributing features/pixels |
 | missing_reason_<x> | string | — | present only when value is NULL |
@@ -250,6 +254,7 @@ Stored in `config/scoring.yaml`. Fields required per indicator:
 - FastAPI (5 endpoints, bounded queries).
 - Multi-page dashboards (Power BI / Streamlit).
 - **No fake data**: Demo uses real 10-cell sample.
+- **Display-tier assets (lightweight 3D/visual):** M5 may also read display-only assets from `silver/` (`silver/vector/buildings` for 3D extrusion PMTiles, and `silver/tiles/terrain_rgb/terrain_rgb.pmtiles` — 25–30 m Terrain-RGB, zoom 8–13, ~20–50 MB — for smooth 3D terrain toggle).
 
 ---
 
