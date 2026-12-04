@@ -1,8 +1,12 @@
-"""silver/vector/population_100m for the Golden Tile (CBS 100 m squares, one reference year).
+"""silver/vector/population_100m (CBS 100 m squares, one reference year).
 
-Raw pages (as downloaded) stay in data/m1/bronze/population_100m_golden_v11_2024/.
-Output: data/m1/out/population_100m/ (population_100m.parquet, product.json, qa_report.json)
-Run from the repo root:  .venv\\Scripts\\python.exe src\\m1_vector\\build_population.py
+RUN_MODE: sample = Golden Tile, prod = Randstad land + 500 m (m1_utils.coverage_area).
+Raw pages (as downloaded) stay in <mode data>/bronze/population_100m_<golden_v11|randstad>_2024/ (resumable).
+Output: <mode data>/out/population_100m/ (population_100m.parquet, product.json, qa_report.json)
+        <mode data> = data/m1 (sample) or data/m1/prod (prod)
+Run from the repo root:
+  sample:  .venv\\Scripts\\python.exe src\\m1_vector\\build_population.py
+  prod:    $env:RUN_MODE="prod"; .venv\\Scripts\\python.exe src\\m1_vector\\build_population.py; Remove-Item Env:RUN_MODE
 """
 import json
 import sys
@@ -19,7 +23,8 @@ import shapely
 
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
 from common.qa import qa_vector
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, file_date, golden_tile, now_iso, write_release
+from m1_utils import (MODE_DATA, OUT, OWNER, PROCESSING_VERSION, RUN_MODE, VERSION, coverage_area, coverage_note,
+                      file_date, now_iso, write_release)
 
 YEAR = 2024            # latest of the 25 years (2000-2024) in the service
 BASE = "https://api.pdok.nl/cbs/vierkantstatistieken100m/ogc/v1/collections/vierkant100/items"
@@ -63,9 +68,12 @@ def download_pages(bbox, out_dir):
 
 
 def main():
-    tile = golden_tile()
-    bbox = tuple(round(v) for v in tile.total_bounds)
-    raw_dir = DATA / "bronze" / "population_100m_golden_v11_2024"
+    study = coverage_area()
+    shapely.prepare(study)                    # much faster intersects against the long Randstad outline
+    bbox = tuple(round(v) for v in study.bounds)
+    name = "golden_v11" if RUN_MODE == "sample" else "randstad"
+    raw_dir = MODE_DATA / "bronze" / f"population_100m_{name}_{YEAR}"
+    print(f"run mode: {RUN_MODE} | bbox {bbox} | raw pages: {raw_dir}", flush=True)
     pages = download_pages(bbox, raw_dir)
     retrieved = file_date(pages[0])
 
@@ -77,8 +85,8 @@ def main():
     area = g.geometry.area
     assert (area.sub(10000).abs() < 1).all(), "a square is not 100 x 100 m"
     n_read = len(g)
-    g = g[g.intersects(tile.geometry.union_all())].copy()
-    print("squares read:", n_read, "| touching the golden tile:", len(g), flush=True)
+    g = g[g.intersects(study)].copy()
+    print("squares read:", n_read, "| touching the study area:", len(g), flush=True)
 
     # the service delivers every square as a single-part MultiPolygon; the contract says polygon
     assert (shapely.get_num_geometries(g.geometry.to_numpy()) == 1).all(), "a square with more than one part"
@@ -131,17 +139,17 @@ def main():
             "squares absent from the source are not added (pop_status not_covered not used in this sample)",
             "the source delivers every square as a single-part MultiPolygon; converted to Polygon to match "
             "the contract (lossless, area unchanged)",
-            "Golden Tile sample (12 contiguous H3 res 6 cells around Utrecht), not the full Randstad",
+            coverage_note(),
         ],
     }
     qa_report = {
-        "dataset_id": "silver/vector/population_100m", "generated_at": now_iso(), "run_mode": "sample",
+        "dataset_id": "silver/vector/population_100m", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {k: qa[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]},
         "stats": stats,
-        "notes": ["squares in the bbox of the tile were cut to the squares touching the 12 cells"],
+        "notes": ["squares in the bbox of the study area were cut to the squares touching the study area"],
     }
     write_release(out, data_file, product, qa_report)
-    print("saved:", sorted(p.name for p in out.iterdir()))
+    print(f"saved: {out}", sorted(p.name for p in out.iterdir()))
 
 
 if __name__ == "__main__":

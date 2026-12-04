@@ -96,3 +96,24 @@ def query_area(buffer_km):
     area = study_area().geometry.union_all().buffer(buffer_km * 1000)
     ask = area if RUN_MODE == "sample" else area.buffer(500).simplify(250)
     return gpd.GeoSeries([ask], crs=28992).to_crs(4326).iloc[0], area
+
+
+PROD_MARGIN_M = 500   # prod margin for the per-cell layers: an H3 res 9 cell is about 400 m across
+
+
+def coverage_area():
+    """Area (one shapely geometry, EPSG:28992) for the per-cell layers: buildings and population_100m.
+
+    sample: the Golden Tile (its res 9 cells lie fully inside it).
+    prod:   Randstad land + PROD_MARGIN_M, so that an H3 res 9 cell that crosses the AOI border still gets all
+            its buildings and squares (M3 keeps every cell that overlaps the AOI).
+    """
+    area = study_area().geometry.union_all()
+    return area if RUN_MODE == "sample" else area.buffer(PROD_MARGIN_M)
+
+
+def coverage_note():
+    if RUN_MODE == "sample":
+        return "Golden Tile sample (12 contiguous H3 res 6 cells around Utrecht), not the full Randstad"
+    return ("prod: silver/aoi/randstad_land (4 provinces, land only, ADR-017) + "
+            f"{PROD_MARGIN_M} m, so that H3 res 9 cells on the AOI border are complete")
