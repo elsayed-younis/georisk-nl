@@ -38,7 +38,7 @@ services:
   dashboard:
     image: python:3.11-slim
     container_name: georisk_dashboard
-    working_dir: /app/outputs/dashboard
+    working_dir: /app/src/m5_dashboard
     volumes:
       - .:/app
     ports:

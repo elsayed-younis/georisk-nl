@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoRisk-NL | Utrecht Golden Tile (M5)</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a; --surface: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8;
+      --font: "Segoe UI", Inter, system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; font-family: var(--font); background: var(--bg); color: var(--text); }
+    body { display: flex; flex-direction: column; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+    .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #334155; color: var(--muted); font-weight: 600; }
+    nav { display: flex; gap: 6px; flex-wrap: wrap; }
+    .nav-btn { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 5px 11px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; transition: 0.15s; }
+    .nav-btn.active, .nav-btn:hover { background: #334155; color: var(--text); }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 14px; background: #162032; border-bottom: 1px solid var(--border); font-size: 12px; flex-shrink: 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); cursor: pointer; font-size: 11px; background: var(--surface); color: var(--text); opacity: 0.55; transition: 0.15s; }
+    .chip.active { opacity: 1; border-color: #cbd5e1; }
+    .swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,0.3); }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-left: auto; }
+    select, input[type="range"] { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 12px; max-width: 210px; }
+    main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; width: 100%; }
+    #map-wrap { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .legend { position: absolute; bottom: 14px; left: 14px; background: rgba(15, 23, 42, 0.92); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-size: 11px; max-width: 240px; z-index: 5; }
+    .legend-title { font-weight: 700; margin-bottom: 5px; }
+    .legend-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+    aside { background: var(--surface); border-left: 1px solid var(--border); overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .kpi { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; }
+    .kpi-label { font-size: 11px; color: var(--muted); }
+    .kpi-val { font-size: 17px; font-weight: 700; margin-top: 2px; }
+    .card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 9px; }
+    .card h3 { font-size: 12px; color: var(--muted); margin-bottom: 7px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .proxy-note { font-size: 10px; color: #93c5fd; font-weight: 500; text-align: right; }
+    aside canvas { max-height: 155px; }
+    #cell-detail { display: none; border-color: #38bdf8; }
+    #cell-detail.open { display: block; }
+    .ind-group-title { font-size: 11px; font-weight: 700; color: var(--muted); margin: 8px 0 4px; text-transform: uppercase; }
+    .ind-row { display: flex; justify-content: space-between; font-size: 11px; padding: 3px 0; border-bottom: 1px solid #1e293b; gap: 6px; }
+    footer { padding: 5px 14px; background: var(--surface); border-top: 1px solid var(--border); font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+    button.link-btn { background: none; border: none; color: #93c5fd; cursor: pointer; text-decoration: underline; font-size: 11px; }
+    dialog { margin: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 18px; max-width: 620px; width: 92%; }
+    dialog::backdrop { background: rgba(0,0,0,0.65); }
+    pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 11px; margin-top: 8px; }
+    .maplibregl-popup-content { background: #0f172a; color: #f8fafc; border: 1px solid #334155; font-size: 12px; padding: 8px 10px; border-radius: 6px; }
+    @media (max-width: 900px) {
+      html, body { height: auto; overflow: auto; }
+      main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+      aside { border-left: none; border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>GeoRisk-NL</span>
+      <span class="badge">Utrecht Golden Tile</span>
+    </div>
+    <nav id="nav-pages">
+      <button class="nav-btn active" data-page="overview">Map / Overview</button>
+      <button class="nav-btn" data-page="vector">Vector</button>
+      <button class="nav-btn" data-page="raster">Raster</button>
+    </nav>
+  </header>
+
+  <div class="toolbar">
+    <div class="chips" id="class-chips"></div>
+    <div class="controls">
+      <label>Min Livability: <span id="min-liv-lbl">0.00</span>
+        <input type="range" id="min-liv" min="0" max="1" step="0.05" value="0" />
+      </label>
+      <label id="ctrl-color-by">Color by:
+        <select id="color-by">
+          <option value="risk_class">Risk Class (thresholds)</option>
+          <option value="livability_score">Livability Score</option>
+          <option value="flood_domain_score">Flood — pluvial screening proxy (not hydrodynamic)</option>
+          <option value="heat_domain_score">Heat Domain</option>
+          <option value="air_domain_score">Air Domain</option>
+          <option value="access_domain_score">Access Domain</option>
+          <option value="green_domain_score">Green Domain</option>
+        </select>
+      </label>
+      <label id="ctrl-buildings" style="display:none">
+        <input type="checkbox" id="toggle-buildings" checked /> Show Buildings (307k)
+      </label>
+      <label id="ctrl-raster" style="display:none">Layer:
+        <select id="raster-layer">
+          <option value="lst_mean_c">Heat — LST Mean (°C)</option>
+          <option value="ndvi_mean">Vegetation — NDVI Mean</option>
+          <option value="bluespot_max_m">Flood — pluvial screening proxy (not hydrodynamic)</option>
+          <option value="mean_height_m">Elevation / Mean Height (m)</option>
+        </select>
+        Opacity: <input type="range" id="raster-opacity" min="0.1" max="1" step="0.1" value="0.8" />
+      </label>
+    </div>
+  </div>
+
+  <main>
+    <div id="map-wrap">
+      <div id="map"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+
+    <aside id="sidebar">
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Filtered Cells</div><div class="kpi-val" id="kpi-count">—</div></div>
+        <div class="kpi"><div class="kpi-label">Avg Livability</div><div class="kpi-val" id="kpi-avg">—</div></div>
+        <div class="kpi"><div class="kpi-label">High + Elevated</div><div class="kpi-val" id="kpi-risk">—</div></div>
+        <div class="kpi"><div class="kpi-label">Unknown / No Data</div><div class="kpi-val" id="kpi-unk">—</div></div>
+      </div>
+
+      <div class="card" id="cell-detail">
+        <h3>Selected Cell: <span id="sel-id" style="color:#38bdf8">—</span> <button class="link-btn" id="close-detail">Close</button></h3>
+        <div id="sel-summary" style="font-size:12px;margin-bottom:6px;line-height:1.4;"></div>
+        <div id="sel-indicators"></div>
+      </div>
+
+      <div class="card" id="card-chart-1">
+        <h3 id="title-chart-1">Risk Class Distribution</h3>
+        <canvas id="chart-1"></canvas>
+      </div>
+
+      <div class="card" id="card-chart-2">
+        <h3 id="title-chart-2">Composite Livability Histogram</h3>
+        <canvas id="chart-2"></canvas>
+      </div>
+
+      <div class="card" id="card-chart-3">
+        <h3 id="title-chart-3">Domain Means <span class="proxy-note">Flood = pluvial screening proxy (not hydrodynamic)</span></h3>
+        <canvas id="chart-3"></canvas>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <span id="footer-meta">Loading provenance...</span>
+    <button class="link-btn" id="open-about">About / Provenance &amp; MODEL_CARD</button>
+  </footer>
+
+  <dialog id="about-dialog">
+    <h3>About &amp; Provenance</h3>
+    <p style="font-size:12px;color:#94a3b8;margin-top:4px;">Flood domain is a <strong>pluvial screening proxy (not hydrodynamic)</strong>. Reference: <code>docs/MODEL_CARD.md</code>.</p>
+    <pre id="meta-json"></pre>
+    <div style="margin-top:10px;text-align:right;">
+      <button class="nav-btn active" id="close-about">Close</button>
+    </div>
+  </dialog>
+
+  <script>
+    const API_BASE = "http://localhost:8000";
+    let TOKENS = null;
+    let META = null;
+    let ALL_CELLS = [];
+    let ACTIVE_CLASSES = new Set();
+    let MIN_LIV = 0;
+    let CURRENT_PAGE = "overview";
+    let map = null;
+    let popup = null;
+    let charts = {};
+
+    const fmt = (v, d = 3) => (v === null || v === undefined || Number.isNaN(v)) ? "—" : Number(v).toFixed(d);
+
+    async function init() {
+      TOKENS = await (await fetch("./tokens.json")).json();
+      META = await (await fetch(`${API_BASE}/meta`)).json();
+      const cellsRes = await (await fetch(`${API_BASE}/cells?limit=5000`)).json();
+      ALL_CELLS = cellsRes.items;
+      ACTIVE_CLASSES = new Set(TOKENS.risk_classes);
+
+      document.getElementById("footer-meta").textContent =
+        `Model: ${META.model_version} | Stage: ${META.stage} (${META.name}) | Cells: ${ALL_CELLS.length}`;
+      document.getElementById("meta-json").textContent = JSON.stringify({
+        model_version: META.model_version,
+        supersedes_run_id: META.supersedes_run_id,
+        runs: META.runs,
+        model_card: META.model_card
+      }, null, 2);
+
+      buildChips();
+      initMap();
+      bindEvents();
+    }
+
+    function buildChips() {
+      const container = document.getElementById("class-chips");
+      container.innerHTML = "";
+      for (const cls of TOKENS.risk_classes) {
+        const btn = document.createElement("button");
+        btn.className = "chip active";
+        btn.dataset.cls = cls;
+        btn.innerHTML = `<span class="swatch" style="background:${TOKENS.risk_colors[cls]}"></span>${cls}`;
+        btn.onclick = () => {
+          if (ACTIVE_CLASSES.has(cls)) ACTIVE_CLASSES.delete(cls);
+          else ACTIVE_CLASSES.add(cls);
+          btn.classList.toggle("active");
+          updateDashboard();
+        };
+        container.appendChild(btn);
+      }
+    }
+
+    function initMap() {
+      const protocol = new pmtiles.Protocol();
+      maplibregl.addProtocol("pmtiles", protocol.tile);
+
+      map = new maplibregl.Map({
+        container: "map",
+        style: {
+          version: 8,
+          sources: {
+            osm: {
+              type: "raster",
+              tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+              tileSize: 256,
+              attribution: "&copy; OpenStreetMap"
+            }
+          },
+          layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-opacity": 0.45 } }]
+        },
+        center: [5.1214, 52.0907],
+        zoom: 11.5
+      });
+
+      map.addControl(new maplibregl.NavigationControl(), "top-right");
+      new ResizeObserver(() => map.resize()).observe(document.getElementById("map-wrap"));
+
+      map.on("load", () => {
+        map.resize();
+        map.addSource("cells-src", { type: "vector", url: `pmtiles://${API_BASE}/tiles/cells.pmtiles` });
+        map.addSource("buildings-src", { type: "vector", url: `pmtiles://${API_BASE}/tiles/buildings.pmtiles` });
+
+        map.addLayer({
+          id: "cells-fill",
+          type: "fill",
+          source: "cells-src",
+          "source-layer": "cells",
+          paint: { "fill-color": getFillExpression(), "fill-opacity": 0.78 }
+        });
+
+        map.addLayer({
+          id: "cells-unknown-outline",
+          type: "line",
+          source: "cells-src",
+          "source-layer": "cells",
+          filter: ["==", ["get", "risk_class"], "unknown"],
+          paint: { "line-color": "#ffffff", "line-width": 1.2, "line-dasharray": [2, 2] }
+        });
+
+        map.addLayer({
+          id: "cells-selected-outline",
+          type: "line",
+          source: "cells-src",
+          "source-layer": "cells",
+          filter: ["==", ["get", "h3_id"], ""],
+          paint: { "line-color": "#38bdf8", "line-width": 3 }
+        });
+
+        map.addLayer({
+          id: "buildings-fill",
+          type: "fill",
+          source: "buildings-src",
+          "source-layer": "buildings",
+          minzoom: 12,
+          layout: { visibility: "none" },
+          paint: {
+            "fill-color": "#0f172a",
+            "fill-opacity": 0.7,
+            "fill-outline-color": "#e2e8f0"
+          }
+        });
+
+        map.on("click", "cells-fill", (e) => {
+          const props = e.features?.[0]?.properties;
+          if (props?.h3_id) openCellDetail(props.h3_id, e.lngLat);
+        });
+        map.on("mouseenter", "cells-fill", () => map.getCanvas().style.cursor = "pointer");
+        map.on("mouseleave", "cells-fill", () => map.getCanvas().style.cursor = "");
+
+        updateDashboard();
+      });
+    }
+
+    function getFillExpression() {
+      const rc = TOKENS.risk_colors;
+      if (CURRENT_PAGE === "raster") {
+        const layer = document.getElementById("raster-layer").value;
+        const prop = layer === "bluespot_max_m" ? "flood_domain_score"
+          : layer === "lst_mean_c" ? "heat_domain_score"
+          : layer === "ndvi_mean" ? "green_domain_score" : "livability_score";
+        return ["case", ["==", ["get", "risk_class"], "unknown"], rc.unknown,
+          ["interpolate", ["linear"], ["coalesce", ["get", prop], 0], 0, rc.high, 0.35, rc.elevated, 0.65, rc.moderate, 0.9, rc.low]];
+      }
+
+      const mode = document.getElementById("color-by").value;
+      if (mode === "risk_class") {
+        return ["match", ["get", "risk_class"],
+          "low", rc.low, "moderate", rc.moderate, "elevated", rc.elevated, "high", rc.high, "unknown", rc.unknown, rc.unknown];
+      }
+      return ["case", ["==", ["get", "risk_class"], "unknown"], rc.unknown,
+        ["interpolate", ["linear"], ["coalesce", ["get", mode], 0], 0, rc.high, 0.25, rc.elevated, 0.5, rc.moderate, 0.75, rc.low]];
+    }
+
+    function getFilteredCells() {
+      return ALL_CELLS.filter(c => {
+        if (!ACTIVE_CLASSES.has(c.risk_class)) return false;
+        if (MIN_LIV > 0 && (c.livability_score === null || c.livability_score < MIN_LIV)) return false;
+        return true;
+      });
+    }
+
+    function updateDashboard() {
+      const filtered = getFilteredCells();
+      const scored = filtered.filter(c => c.livability_score !== null);
+      const avg = scored.length ? scored.reduce((s, c) => s + c.livability_score, 0) / scored.length : null;
+      const highElev = filtered.filter(c => c.risk_class === "high" || c.risk_class === "elevated").length;
+      const unk = filtered.filter(c => c.risk_class === "unknown").length;
+
+      document.getElementById("kpi-count").textContent = filtered.length.toLocaleString();
+      document.getElementById("kpi-avg").textContent = fmt(avg);
+      document.getElementById("kpi-risk").textContent = filtered.length ? `${((highElev / filtered.length) * 100).toFixed(1)}%` : "—";
+      document.getElementById("kpi-unk").textContent = `${unk}`;
+
+      if (map && map.getLayer("cells-fill")) {
+        const clsFilter = ["in", ["get", "risk_class"], ["literal", [...ACTIVE_CLASSES]]];
+        const livFilter = MIN_LIV > 0 ? [">=", ["coalesce", ["get", "livability_score"], -1], MIN_LIV] : ["literal", true];
+        const combined = ["all", clsFilter, livFilter];
+        map.setFilter("cells-fill", combined);
+        map.setPaintProperty("cells-fill", "fill-color", getFillExpression());
+        const opacity = CURRENT_PAGE === "raster" ? Number(document.getElementById("raster-opacity").value) : 0.78;
+        map.setPaintProperty("cells-fill", "fill-opacity", opacity);
+
+        const showBld = CURRENT_PAGE === "vector" && document.getElementById("toggle-buildings").checked;
+        map.setLayoutProperty("buildings-fill", "visibility", showBld ? "visible" : "none");
+      }
+
+      renderLegend();
+      renderCharts(filtered);
+    }
+
+    function renderLegend() {
+      const rc = TOKENS.risk_colors;
+      const el = document.getElementById("legend");
+      let title = "Risk Class (thresholds.yaml)";
+      if (CURRENT_PAGE === "raster") title = document.getElementById("raster-layer").selectedOptions[0].text;
+      else if (document.getElementById("color-by").value !== "risk_class") title = document.getElementById("color-by").selectedOptions[0].text;
+
+      el.innerHTML = `<div class="legend-title">${title}</div>` +
+        TOKENS.risk_classes.map(c => `<div class="legend-row"><span class="swatch" style="background:${rc[c]}"></span><span>${c === "unknown" ? TOKENS.labels.unknown_class : c}</span></div>`).join("");
+    }
+
+    function makeOrUpdateChart(id, type, labels, datasets) {
+      if (charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), {
+        type,
+        data: { labels, datasets },
+        options: {
+          responsive: true,
+          plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 10 } } } },
+          scales: type === "doughnut" ? {} : {
+            x: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { color: "#1e293b" } },
+            y: { ticks: { color: "#94a3b8", font: { size: 10 } }, grid: { color: "#1e293b" } }
+          }
+        }
+      });
+    }
+
+    function renderCharts(filtered) {
+      const rc = TOKENS.risk_colors;
+      const dc = TOKENS.domain_colors;
+      const counts = TOKENS.risk_classes.map(c => filtered.filter(x => x.risk_class === c).length);
+
+      if (CURRENT_PAGE === "vector") {
+        document.getElementById("title-chart-1").textContent = "Buildings per Risk Class";
+        const bCounts = TOKENS.risk_classes.map(c => filtered.filter(x => x.risk_class === c).reduce((s, x) => s + (x.n_buildings || 0), 0));
+        makeOrUpdateChart("chart-1", "bar", TOKENS.risk_classes, [{
+          label: "Buildings", data: bCounts, backgroundColor: TOKENS.risk_classes.map(c => rc[c])
+        }]);
+      } else {
+        document.getElementById("title-chart-1").textContent = "Risk Class Distribution";
+        makeOrUpdateChart("chart-1", "doughnut", TOKENS.risk_classes, [{
+          data: counts, backgroundColor: TOKENS.risk_classes.map(c => rc[c]), borderWidth: 0
+        }]);
+      }
+
+      if (CURRENT_PAGE === "raster") {
+        const layer = document.getElementById("raster-layer").value;
+        document.getElementById("title-chart-2").textContent = `Histogram: ${layer}`;
+        const vals = filtered.map(c => c.raster_values?.[layer]).filter(v => v !== null && v !== undefined);
+        const min = vals.length ? Math.min(...vals) : 0;
+        const max = vals.length ? Math.max(...vals) : 1;
+        const bins = 8, step = (max - min) / bins || 1;
+        const hist = Array(bins).fill(0);
+        vals.forEach(v => { const idx = Math.min(bins - 1, Math.floor((v - min) / step)); hist[idx]++; });
+        const lbls = hist.map((_, i) => (min + i * step).toFixed(2));
+        makeOrUpdateChart("chart-2", "bar", lbls, [{ label: layer, data: hist, backgroundColor: dc.flood }]);
+      } else {
+        document.getElementById("title-chart-2").textContent = "Composite Livability Histogram";
+        const bins = [0, 0.25, 0.5, 0.75, 1.01];
+        const hist = [0, 0, 0, 0];
+        filtered.forEach(c => {
+          if (c.livability_score === null) return;
+          for (let i = 0; i < 4; i++) if (c.livability_score >= bins[i] && c.livability_score < bins[i + 1]) hist[i]++;
+        });
+        makeOrUpdateChart("chart-2", "bar", ["0–0.25", "0.25–0.5", "0.5–0.75", "0.75–1.0"], [{
+          label: "Cells", data: hist, backgroundColor: [rc.high, rc.elevated, rc.moderate, rc.low]
+        }]);
+      }
+
+      const doms = ["flood", "heat", "air", "access", "green"];
+      const means = doms.map(d => {
+        const vs = filtered.map(c => c.domain_scores?.[d]).filter(v => v !== null && v !== undefined);
+        return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;
+      });
+      makeOrUpdateChart("chart-3", "bar", ["flood (proxy)", "heat", "air", "access", "green"], [{
+        label: "Mean Score", data: means, backgroundColor: doms.map(d => dc[d])
+      }]);
+    }
+
+    async function openCellDetail(h3Id, lngLat) {
+      if (map?.getLayer("cells-selected-outline")) {
+        map.setFilter("cells-selected-outline", ["==", ["get", "h3_id"], h3Id]);
+      }
+      const data = await (await fetch(`${API_BASE}/cells/${h3Id}`)).json();
+
+      if (lngLat) {
+        if (popup) popup.remove();
+        popup = new maplibregl.Popup()
+          .setLngLat(lngLat)
+          .setHTML(`<strong>${data.h3_id}</strong><br>Class: ${data.risk_class}<br>Livability: ${fmt(data.livability_score)}`)
+          .addTo(map);
+      }
+
+      document.getElementById("sel-id").textContent = data.h3_id;
+      document.getElementById("sel-summary").innerHTML =
+        `Risk: <strong>${data.risk_class}</strong> | Livability: <strong>${fmt(data.livability_score)}</strong><br>` +
+        `Flood (${TOKENS.labels.flood_domain}): <strong>${fmt(data.domain_scores.flood)}</strong>`;
+
+      const scored = data.indicators.filter(i => i.is_scored);
+      const ctx = data.indicators.filter(i => !i.is_scored);
+      document.getElementById("sel-indicators").innerHTML =
+        `<div class="ind-group-title">Scored Indicators (12)</div>` +
+        scored.map(i => `<div class="ind-row"><span>${i.name} (${i.domain})</span><span>val: ${fmt(i.value, 2)} | scr: <strong>${fmt(i.score, 2)}</strong></span></div>`).join("") +
+        `<div class="ind-group-title">Context-Only Indicators (7 — not scored)</div>` +
+        ctx.map(i => `<div class="ind-row"><span>${i.name}</span><span>val: ${fmt(i.value, 2)}</span></div>`).join("");
+
+      document.getElementById("cell-detail").classList.add("open");
+      document.getElementById("sidebar").scrollTop = 0;
+    }
+
+    function bindEvents() {
+      document.querySelectorAll(".nav-btn[data-page]").forEach(btn => {
+        btn.onclick = () => {
+          document.querySelectorAll(".nav-btn[data-page]").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          CURRENT_PAGE = btn.dataset.page;
+          document.getElementById("ctrl-color-by").style.display = CURRENT_PAGE === "overview" ? "" : "none";
+          document.getElementById("ctrl-buildings").style.display = CURRENT_PAGE === "vector" ? "" : "none";
+          document.getElementById("ctrl-raster").style.display = CURRENT_PAGE === "raster" ? "" : "none";
+          updateDashboard();
+        };
+      });
+
+      document.getElementById("min-liv").oninput = (e) => {
+        MIN_LIV = Number(e.target.value);
+        document.getElementById("min-liv-lbl").textContent = MIN_LIV.toFixed(2);
+        updateDashboard();
+      };
+      document.getElementById("color-by").onchange = updateDashboard;
+      document.getElementById("toggle-buildings").onchange = updateDashboard;
+      document.getElementById("raster-layer").onchange = updateDashboard;
+      document.getElementById("raster-opacity").oninput = updateDashboard;
+      document.getElementById("close-detail").onclick = () => {
+        document.getElementById("cell-detail").classList.remove("open");
+        if (map?.getLayer("cells-selected-outline")) {
+          map.setFilter("cells-selected-outline", ["==", ["get", "h3_id"], ""]);
+        }
+      };
+      document.getElementById("open-about").onclick = () => document.getElementById("about-dialog").showModal();
+      document.getElementById("close-about").onclick = () => document.getElementById("about-dialog").close();
+    }
+
+    init();
+  </script>
+</body>
+</html>

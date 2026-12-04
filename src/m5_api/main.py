@@ -163,6 +163,11 @@ def list_cells(
             s.pop_share_within_15min_score,
             s.ndvi_mean_score,
             s.green_m2_per_capita_score,
+            s.n_buildings_value,
+            s.lst_mean_c_value,
+            s.ndvi_mean_value,
+            s.bluespot_max_m_value,
+            s.mean_height_m_value,
             s.model_version
         FROM scores s
         JOIN cells c ON c.h3_id = s.h3_id
@@ -185,6 +190,13 @@ def list_cells(
                 "air": _domain_mean([_clean_num(r["no2_ugm3_score"]), _clean_num(r["pm25_ugm3_score"])]),
                 "access": _domain_mean([_clean_num(r["svc_hospital_m_score"]), _clean_num(r["pop_share_within_15min_score"])]),
                 "green": _domain_mean([_clean_num(r["ndvi_mean_score"]), _clean_num(r["green_m2_per_capita_score"])]),
+            },
+            "n_buildings": _clean_num(r["n_buildings_value"]),
+            "raster_values": {
+                "lst_mean_c": _clean_num(r["lst_mean_c_value"]),
+                "ndvi_mean": _clean_num(r["ndvi_mean_value"]),
+                "bluespot_max_m": _clean_num(r["bluespot_max_m_value"]),
+                "mean_height_m": _clean_num(r["mean_height_m_value"]),
             },
             "model_version": r["model_version"],
         })
