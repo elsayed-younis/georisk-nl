@@ -222,3 +222,66 @@ def test_qa_catches_fillna_zero():
 def test_source_has_no_fillna_zero():
     for f in (ROOT / "src" / "m4_risk").glob("*.py"):
         assert ".fillna(0" not in f.read_text(), f   # method call, not the doc rule
+
+
+# ── an indicator with no value in any cell (upstream input not delivered, e.g. imperv_frac in the CLMS outage) ──
+def outage(n=40, frac=1.0):
+    """Every indicator present and fully covered, except imperv_frac: NULL for every cell, as M3 writes it."""
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"h3_id": [f"89196{i:04d}fff" for i in range(n)]})
+    for c in IDS:
+        df[c] = rng.uniform(0, 10, n).astype("float32")
+    for c in RASTER:
+        df[f"valid_pixel_frac_{c}"] = np.float32(frac)
+    df["imperv_frac"] = np.float32(np.nan)
+    df["valid_pixel_frac_imperv_frac"] = np.float32(0)
+    df["missing_reason_imperv_frac"] = "upstream_clms_outage"
+    return df
+
+
+def test_effective_weights_keep_the_domain_weight():
+    assert sc.effective_weights(WEIGHTS, []) is WEIGHTS                 # nothing unavailable: approved weights as is
+    used = sc.effective_weights(WEIGHTS, ["imperv_frac"])
+    heat = used["domains"]["heat"]["indicators"]
+    assert set(heat) == {"lst_mean_c", "canopy_fraction"} and sum(heat.values()) == pytest.approx(1.0)
+    assert heat["lst_mean_c"] / heat["canopy_fraction"] == pytest.approx(0.3333 / 0.3334)
+    fw, approved_fw = sc.flat_weights(used), sc.flat_weights(WEIGHTS)
+    assert fw["lst_mean_c"] + fw["canopy_fraction"] == pytest.approx(0.2)      # heat still weighs 0.2
+    assert sum(fw.values()) == pytest.approx(1.0) and "imperv_frac" not in fw
+    assert all(fw[k] == approved_fw[k] for k in fw if k not in heat)             # other domains untouched
+    assert WEIGHTS["domains"]["heat"]["indicators"]["imperv_frac"] == 0.3333     # the approved config is not edited
+    # a domain with nothing left is dropped
+    assert "air" not in sc.effective_weights(WEIGHTS, ["no2_ugm3", "pm25_ugm3"])["domains"]
+
+
+def test_unavailable_indicator_is_left_out_of_composite_and_completeness():
+    m = outage()
+    t, info = sc.build(m, SCORING, WEIGHTS, THRESHOLDS, "v")
+    assert info["unavailable_indicators"] == {"imperv_frac": {"upstream_clms_outage": len(m)}}
+    assert t["imperv_frac_value"].isna().all() and t["imperv_frac_score"].isna().all()
+    assert (t["imperv_frac_completeness"] == 0).all()                  # reported as missing, never as 0 sealing
+    # the missing layer's completeness of 0 is not counted: every other indicator is complete here, so no unknown
+    assert (t["risk_class"] != "unknown").all()
+    # heat = lst and canopy only, each ~half of the domain's 0.2
+    fw = info["effective_weights"]
+    exp = sum(t[f"{k}_score"].astype("float64") * w for k, w in fw.items()) / sum(fw.values())
+    assert np.allclose(t["livability_score"], exp, atol=1e-6)
+    assert fw["lst_mean_c"] == pytest.approx(0.1, abs=1e-4) and fw["canopy_fraction"] == pytest.approx(0.1, abs=1e-4)
+    assert sc.qa(m, t, SCORING, WEIGHTS)["status"] == "PASS"
+
+    # the completeness gate still works on the indicators that do exist: 0.69 coverage everywhere -> unknown
+    low = outage(frac=0.69)
+    for c in ("svc_hospital_m", "pop_share_within_15min", "green_m2_per_capita"):      # non-raster: 1 if present
+        low[c] = np.float32(np.nan)
+    t2, _ = sc.build(low, SCORING, WEIGHTS, THRESHOLDS, "v")
+    assert (t2["risk_class"] == "unknown").all()
+
+
+def test_partial_nan_is_not_unavailable():
+    m = outage()
+    m["imperv_frac"] = np.float32(5.0)
+    m.loc[m.index[::2], "imperv_frac"] = np.nan          # NaN in half the cells: a per-cell gap, not an outage
+    m["imperv_frac"] = m["imperv_frac"] + np.arange(len(m), dtype="float32")
+    assert sc.unavailable_indicators(m, WEIGHTS) == []
+    t, info = sc.build(m, SCORING, WEIGHTS, THRESHOLDS, "v")
+    assert "unavailable_indicators" not in info and "effective_weights" not in info

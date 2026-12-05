@@ -108,6 +108,21 @@ cut by winsorizing, near-constant / heavy-tail flags and the pairs with |Spearma
    remaining weights renormalize (never treated as 0).
 5. **Risk class** (approved only): bins on `livability_score`; `unknown` when the score is NaN or the weighted
    completeness is below the threshold.
+6. **Indicator not delivered for the run** (no value in any cell, for example `imperv_frac` in the prod run while
+   the CLMS download is down; M3 writes `missing_reason_imperv_frac = upstream_clms_outage`): the indicator is left
+   out of the run. The other indicators of its domain take its weight in proportion to their own, so the domain
+   keeps its weight (Heat stays 0.2: `lst_mean_c` and `canopy_fraction` ~0.1 each), and the indicator is not part
+   of the weighted completeness: its completeness of 0 is not counted against the 0.7 gate, which is computed on
+   the indicators that exist. Cells near the gate can still change, because the remaining indicators weigh more.
+   Simulated on the Golden Tile (`imperv_frac` set to NULL): `unknown` 87 → 91 (4 cells with weighted completeness
+   0.71 to 0.72 and low canopy / bluespot coverage); without this rule it is 87 → 126, and Heat would weigh 0.143
+   instead of 0.2. Leaving the indicator out also moves the scores themselves (|Δ livability| median 0.025, max
+   0.069 in that simulation). The table still carries
+   `<id>_value` = NaN, `<id>_score` = NaN and `<id>_completeness` = 0. `product.json` lists `unavailable_indicators`
+   and `effective_weights`; `weights` stays the approved set. This differs from rule 4 (NaN in some cells), which
+   is unchanged. The rule is detected from the values only (all NaN), not from the `missing_reason_*` string, which
+   is only reported. Scores of such a run are not comparable with a run that has the indicator: when it is
+   delivered, M3 and M4 publish new runs.
 
 ## 6. Golden Tile results (master run `20261128T113713728Z-0464`, model_version `cad694784ec4468b`)
 

@@ -87,6 +87,29 @@ def composite_approved(inds, weights):
         is_scored(by_id[iid]) for iid in flat_weights(weights))
 
 
+def unavailable_indicators(master, weights):
+    """Weighted indicators with no value in any cell of this run: the upstream input was not delivered (for example
+    M3's missing_reason upstream_clms_outage). Not the same as NaN in some cells, which stays a per-cell matter."""
+    return sorted(iid for iid in flat_weights(weights) if master[iid].isna().all())
+
+
+def effective_weights(weights, unavailable):
+    """`weights` for a run where the indicators in `unavailable` do not exist: they are removed and the remaining
+    indicator weights of their domain are rescaled to the domain's original total, so the domain keeps its weight
+    in the composite and the missing layer's completeness of 0 is not counted in the gate. A domain with no
+    indicator left is dropped. With nothing unavailable the approved weights are returned unchanged."""
+    if not unavailable:
+        return weights
+    domains = {}
+    for name, d in weights["domains"].items():
+        keep = {iid: w for iid, w in d["indicators"].items() if iid not in unavailable}
+        if not keep:
+            continue
+        k = sum(d["indicators"].values()) / sum(keep.values())
+        domains[name] = {**d, "indicators": {iid: w * k for iid, w in keep.items()}}
+    return {**weights, "domains": domains}
+
+
 def weighted_mean(scores, w):
     """Weighted mean of the scores present per cell; NaN scores drop out and the weights renormalize (never 0)."""
     S = pd.DataFrame({k: scores[k] for k in w}).astype("float64")
@@ -160,10 +183,15 @@ def build(master, scoring, weights, thresholds, model_version):
         comp[iid] = out[f"{iid}_completeness"] = completeness(master, iid)
 
     composite = composite_approved(inds, weights)
+    unavailable = unavailable_indicators(master, weights) if composite else []
     if composite:
-        fw = flat_weights(weights)
+        used = effective_weights(weights, unavailable)
+        fw = flat_weights(used)
+        if not fw:
+            raise ValueError("no weighted indicator has a value in any cell: nothing to score")
         for d in weights.get("domain_scores") or {}:
-            out[f"{d}_domain_score"] = weighted_mean(scores, weights["domains"][d]["indicators"])
+            dom = used["domains"].get(d, weights["domains"][d])      # a dropped domain scores NaN in every cell
+            out[f"{d}_domain_score"] = weighted_mean(scores, dom["indicators"])
         out["livability_score"] = weighted_mean(scores, fw)
         C = pd.DataFrame({k: comp[k] for k in fw}).astype("float64")
         wcomp = (C * pd.Series(fw)).sum(axis=1) / sum(fw.values())
@@ -175,6 +203,11 @@ def build(master, scoring, weights, thresholds, model_version):
     info = {"composite_approved": composite, "scored_indicators": sorted(scores), "scaling_params": params,
             "indicators": [i["indicator_id"] for i in inds],
             "column_labels": domain_columns(weights) if composite else {}}
+    if unavailable:
+        info["unavailable_indicators"] = {
+            iid: (master[f"missing_reason_{iid}"].value_counts().to_dict() if f"missing_reason_{iid}" in master
+                  else {}) for iid in unavailable}
+        info["effective_weights"] = {k: round(v, 6) for k, v in fw.items()}
     return out.sort_values("h3_id").reset_index(drop=True), info
 
 

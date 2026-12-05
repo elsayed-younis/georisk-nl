@@ -65,6 +65,16 @@ def main():
         "model_version = sha256(config/scoring.yaml)[:16]",
         *[f"{c}: {label}" for c, label in info["column_labels"].items()],
     ]
+    extra = {}
+    if info.get("unavailable_indicators"):
+        gone = info["unavailable_indicators"]
+        notes.append(
+            "not available in this run (no value in any cell): "
+            + "; ".join(f"{i} ({', '.join(r) or 'all NaN'})" for i, r in gone.items())
+            + ". Left out of the composite: the other indicators of the same domain take its weight (the domain "
+            "keeps its weight), and it does not count in the weighted completeness. <id>_value and <id>_score are "
+            "NaN and <id>_completeness is 0 for these; see effective_weights")
+        extra = {"unavailable_indicators": gone, "effective_weights": info["effective_weights"]}
     write_release(out, f, {
         "dataset_id": f"gold/{PRODUCT}", "owner_module": OWNER,
         "source_id": "gold/master/master_table (see source_run_ids)",
@@ -80,7 +90,7 @@ def main():
         "thresholds": thresholds["livability_min"], "column_labels": info["column_labels"],
         "risk_class_colors": thresholds["colors"], "visualization_rule": {i: inds[i]["visualization_rule"] for i in inds},
         "source_run_ids": {"master_table": source["run_id"]},
-        "upstream_source_run_ids": master_meta.get("source_run_ids"),
+        "upstream_source_run_ids": master_meta.get("source_run_ids"), **extra,
         "notes": notes,
     }, {"dataset_id": f"gold/{PRODUCT}", "generated_at": now_iso(), "run_mode": mode, "checks": checks,
         "stats": {
@@ -89,7 +99,7 @@ def main():
             "nulls_per_value": {i: int(table[f"{i}_value"].isna().sum()) for i in inds},
             "mean_completeness": {i: round(float(table[f"{i}_completeness"].mean()), 4) for i in inds},
             "scored_indicators": info["scored_indicators"], "composite_approved": info["composite_approved"],
-            "scaling_params": info["scaling_params"],
+            "scaling_params": info["scaling_params"], **extra,
         }})
     print(json.dumps({"checks": checks, "rows": len(table), "columns": list(table.columns)}, indent=1))
 
