@@ -7,6 +7,10 @@ Builds one offline HTML file that shows the M3 terrain and water flow outputs to
 - **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
 - **Ground photo:** PDOK Luchtfoto 2025 (CC BY 4.0) at 3 m as the terrain texture, lit by the relief; the
   `Ground` button switches back to the elevation colours (`--aerial`, desktop default).
+- **Follow the water:** a click on the terrain flies the camera along the traced path to its outlet (`Follow`
+  button, Esc or any drag stops it; off with reduced-motion).
+- **Roofs and spikes:** with `--aerial` each building takes its roof colour from the photo; compact bumps shorter
+  than 150 m in every direction are cut from the drawn surface (display only).
 - **Buildings:** 3D BAG footprints (≥ 30 m²) at their real height on the exaggerated ground (`--buildings`, desktop).
 - **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
 - **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.

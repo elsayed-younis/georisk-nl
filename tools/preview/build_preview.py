@@ -28,7 +28,7 @@ import rasterio
 from PIL import Image
 from rasterio import features
 from rasterio.warp import Resampling, calculate_default_transform, reproject
-from scipy.ndimage import gaussian_filter, zoom
+from scipy.ndimage import gaussian_filter, grey_opening, zoom
 from shapely.geometry import LineString
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,6 +102,27 @@ def hillshade(z, cell_x, cell_y, az=315, alt=38, ex=8.0):
     return np.clip(np.sin(al) * np.sin(slope) + np.cos(al) * np.cos(slope) * np.cos(a - aspect), 0, 1)
 
 
+def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
+    """Remove compact bumps (viaduct stubs, mounds, fill artefacts) that vertical exaggeration turns into needles.
+
+    Opening with line elements in 8 directions, keeping the highest: anything at least length_m long in some
+    direction (dikes, embankments, real ridges) survives, a bump shorter than that in every direction is cut to
+    its surroundings. Only cells lowered by more than min_drop_m change. Display only, never the published data.
+    """
+    n = max(3, round(length_m / px_m) | 1)
+    c = n // 2
+    best = np.full(z.shape, -np.inf, "float32")
+    for k in range(8):
+        ang = np.pi * k / 8
+        fp = np.zeros((n, n), bool)
+        for t in np.linspace(-c, c, 2 * n):
+            fp[round(c - t * np.sin(ang)), round(c + t * np.cos(ang))] = True
+        best = np.maximum(best, grey_opening(z, footprint=fp, mode="nearest"))
+    cut = (z - best) > min_drop_m
+    out = np.where(cut, best, z)
+    return out, int(cut.sum())
+
+
 def tint(t):
     stops = np.array([s for s, _ in PALETTE])
     cols = np.array([c for _, c in PALETTE], float)
@@ -112,11 +133,12 @@ def num(v, d=3):
     return None if pd.isna(v) else round(float(v), d)
 
 
-def encode_buildings(path: str, min_m2: float, bounds) -> dict:
+def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None) -> dict:
     """3D BAG footprints -> compact binary for one extruded mesh built in the browser.
 
     Per part: vertices (exterior ring, then holes) as uint16 lon/lat over the tile bounds (~0.4 m), roof triangles
     from a constrained Delaunay triangulation as uint8 local indices, exterior ring length, height in dm.
+    With an aerial photo, one roof colour per part too (mean of 3x3 photo pixels at a point inside the footprint).
     Everything is gzipped and base64'd; the page inflates it with DecompressionStream.
     """
     import gzip
@@ -133,12 +155,26 @@ def encode_buildings(path: str, min_m2: float, bounds) -> dict:
     keep = ~shapely.is_empty(geoms) & (shapely.get_type_id(geoms) == 3)
     geoms, heights = geoms[keep], bd.height_m.values[keep]
     tris = shapely.constrained_delaunay_triangles(geoms)
+    roof = None
+    if aerial:
+        with rasterio.open(aerial) as s:
+            assert s.crs == bd.crs, "aerial photo and buildings must share a CRS"
+            img, inv = s.read(), ~s.transform
+        inside_pt = shapely.point_on_surface(geoms)
+        cf, rf = inv * (shapely.get_x(inside_pt), shapely.get_y(inside_pt))
+        acc = np.zeros((3, len(geoms)), "float32")
+        for dr, dc in itertools.product((-1, 0, 1), repeat=2):
+            r = np.clip(rf.astype(int) + dr, 0, img.shape[1] - 1)
+            c = np.clip(cf.astype(int) + dc, 0, img.shape[2] - 1)
+            acc += img[:, r, c]
+        roof = np.round(acc / 9).astype("u1").T
+        del img
     to4326 = pyproj.Transformer.from_crs(bd.crs, 4326, always_xy=True)
     qx = lambda lon: np.clip(np.round((lon - west) / (east - west) * 65535), 0, 65535)
     qy = lambda lat: np.clip(np.round((north - lat) / (north - south) * 65535), 0, 65535)
-    verts, tri_idx, starts, n_ext, n_tri, hdm = [], [], [], [], [], []
+    verts, tri_idx, starts, n_ext, n_tri, hdm, rgb = [], [], [], [], [], [], []
     nv = 0
-    for g, tr_, hgt in zip(geoms, tris, heights):
+    for gi, (g, tr_, hgt) in enumerate(zip(geoms, tris, heights)):
         rings = [np.asarray(g.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in g.interiors]
         pts = np.vstack(rings)
         if len(pts) > 255 or len(pts) < 3:
@@ -163,15 +199,18 @@ def encode_buildings(path: str, min_m2: float, bounds) -> dict:
         n_ext.append(len(rings[0]))
         n_tri.append(len(local) // 3)
         hdm.append(min(65535, round(float(hgt) * 10)))
+        if roof is not None:
+            rgb.append(roof[gi])
     blob = b"".join([
         np.asarray([len(starts)], "<u4").tobytes(),
         np.asarray(n_ext, "u1").tobytes(), np.asarray([len(v) for v in verts], "u1").tobytes(),
         np.asarray(n_tri, "<u2").tobytes(), np.asarray(hdm, "<u2").tobytes(),
         np.concatenate(verts).tobytes(), np.concatenate(tri_idx).tobytes(),
+        np.asarray(rgb, "u1").tobytes() if rgb else b"",
     ])
     gz = gzip.compress(blob, 9)
     print(f"buildings: {len(starts)} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
-    return {"n": len(starts), "gz": base64.b64encode(gz).decode()}
+    return {"n": len(starts), "rgb": bool(rgb), "gz": base64.b64encode(gz).decode()}
 
 
 def chaikin(xy, rounds=3):
@@ -211,6 +250,8 @@ def main():
     # colour stretch on the bulk of the tile (p0.5..p98): Utrecht is mostly 0..5 m NAP, the ridge in the east saturates
     zlo, zhi = (float(np.nanpercentile(d4, q)) for q in (0.5, 98))
     d4 = np.where(inside, np.maximum(d4, zlo - 2), zlo)        # no upper clip: the Heuvelrug keeps its real height
+    d4, n_cut = despike(d4, dst_tr.a * 111320 * np.cos(np.radians(lat_c)))
+    print(f"despike: {n_cut} texture cells lowered ({100 * n_cut / d4.size:.2f} %)")
     ztop = float(np.nanmax(d4))
     lat0 = (north + south) / 2
     mx, my = 111320 * np.cos(np.radians(lat0)), 110574.0
@@ -421,7 +462,7 @@ def main():
         sv = sv.cx[west:east, south:north]
         services = [[round(g.x, 6), round(g.y, 6), t, None if pd.isna(n) else str(n)]
                     for g, t, n in zip(sv.geometry, sv.service_type, sv["name"]) if g is not None]
-    bld = encode_buildings(a.buildings, a.min_building_m2, (west, south, east, north)) if a.buildings else None
+    bld = encode_buildings(a.buildings, a.min_building_m2, (west, south, east, north), a.aerial) if a.buildings else None
     op = run / "outlets.parquet"
     outlets = []
     if op.exists():
