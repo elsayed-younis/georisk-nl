@@ -88,3 +88,15 @@ python tools/preview/fetch_luchtfoto.py --like <dtm.tif> --out data/m3/preview/d
 
 Downloads the PDOK Luchtfoto WMS (`2025_ortho25`, open data, CC BY 4.0) over the DTM bounds at 2 m into one GeoTIFF
 (~47 MB, 42 requests) with a `_source.json`. `data/` is gitignored. With `--aerial` the preview grows to ~43 MB.
+
+## Performance
+
+- **Terrain mesh:** adaptive (RTIN): triangles are split only where the surface is more than 0.2 m off their plane,
+  about 470k vertices instead of 1.72M. Built in the browser at load (~0.4 s).
+- **Water:** all drops of a stream network are one `DropsLayer` pass (a TripsLayer with a repeating trail) instead of
+  one pass per drop.
+- **Benchmark:** `NODE_PATH=data/m3/preview/node/node_modules node tools/preview/bench.js <preview.html>` measures
+  three phases at 4K (overview, city orbit, follow flight). `BENCH_UNCAPPED=1` lifts the 60 fps cap. Headless numbers
+  are for comparing two builds, not for absolute frame rates.
+- **In a real browser:** open the file with `#fps` for a frame-rate readout.
+- Tried and dropped: buildings split into culled tiles were slower than the single mesh.

@@ -302,7 +302,7 @@ $('foot').innerHTML =
 const ex = () => state.dim === '2d' ? 0.02 : state.ex;
 const WIDTH = [0, 0.8, 1.2, 1.9, 2.8, 3.8, 4.8];
 const width = o => WIDTH[Math.min(o, WIDTH.length - 1)];
-const lift = () => 1.2 * ex() + 1.5;
+const lift = () => (1.2 + ERR) * ex() + 1.5;      // clears the mesh's own ERR too
 const pathZ = p => { const e = ex(), l = lift(); return p.map(([x, y, z]) => [x, y, z * e + l]); };
 const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false};
 const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
@@ -320,70 +320,130 @@ const T_HIT = i => state.trace && !state.trace.miss && state.trace.hit.has(i);
 // ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
 const NARROW = window.innerWidth < 720;
 let MGRID = null;
+// Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
+// metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
+const ERR = NARROW ? 0.6 : 0.2;
 const MESH = (() => {
   const g0 = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
-  // phones get every 2nd row/column (~150k vertices instead of ~620k); the 4K texture carries the detail
-  const st = NARROW ? 2 : 1, gw = Math.floor((D.gw - 1) / st) + 1, gh = Math.floor((D.gh - 1) / st) + 1;
-  const g = new Float32Array(gw * gh);
-  for (let r = 0; r < gh; r++) for (let c = 0; c < gw; c++) g[r * gw + c] = g0[r * st * D.gw + c * st];
-  const [w0, , e0Full, n0] = D.gbounds, s0Full = D.gbounds[1];
-  const e0 = w0 + (e0Full - w0) * ((gw - 1) * st) / (D.gw - 1), s0 = n0 - (n0 - s0Full) * ((gh - 1) * st) / (D.gh - 1);
-  const nTop = gw * gh, ring = [];
-  for (let c = 0; c < gw; c++) ring.push([0, c]);
-  for (let r = 1; r < gh; r++) ring.push([r, gw - 1]);
-  for (let c = gw - 2; c >= 0; c--) ring.push([gh - 1, c]);
-  for (let r = gh - 2; r > 0; r--) ring.push([r, 0]);
-  const nWall = ring.length * 2;
-  const pos = new Float32Array((nTop + nWall) * 3), uv = new Float32Array((nTop + nWall) * 2), nor = new Float32Array((nTop + nWall) * 3);
-  const dx = (e0 - w0) / (gw - 1) * MX, dy = (n0 - s0) / (gh - 1) * MY;
-  const vWall = (D.texRows + 1) / (D.texRows + 2);
-  const lonAt = c => w0 + (e0 - w0) * c / (gw - 1), latAt = r => n0 - (n0 - s0) * r / (gh - 1);
-  for (let r = 0; r < gh; r++) for (let c = 0; c < gw; c++) {
-    const i = r * gw + c, lon = lonAt(c), lat = latAt(r);
-    pos.set([(lon - LON0) * MX, (lat - LAT0) * MY, g[i]], i * 3);
-    uv.set([(lon - W) / (E - W), (N - lat) / (N - S) * D.texRows / (D.texRows + 2)], i * 2);
-    const zl = g[r * gw + Math.max(c - 1, 0)], zr = g[r * gw + Math.min(c + 1, gw - 1)];
-    const zu = g[Math.max(r - 1, 0) * gw + c], zd = g[Math.min(r + 1, gh - 1) * gw + c];
-    const nx = -(zr - zl) / (2 * dx), ny = (zu - zd) / (2 * dy), l = Math.hypot(nx, ny, 1);
-    nor.set([nx / l, ny / l, 1 / l], i * 3);
+  MGRID = {g: g0, gw: D.gw, gh: D.gh, b: D.gbounds};
+  const [w0, s0, e0, n0] = D.gbounds, GW = D.gw, GH = D.gh;
+  const GS = NARROW ? 1025 : 2049, M = GS - 1, t = new Float32Array(GS * GS);     // RTIN needs a 2^k + 1 square
+  for (let r = 0; r < GS; r++) {
+    const fy = r / M * (GH - 1), r0 = Math.min(GH - 2, fy | 0), v = fy - r0;
+    for (let c = 0; c < GS; c++) {
+      const fx = c / M * (GW - 1), c0 = Math.min(GW - 2, fx | 0), u = fx - c0, i = r0 * GW + c0;
+      t[r * GS + c] = (g0[i] * (1 - u) + g0[i + 1] * u) * (1 - v) + (g0[i + GW] * (1 - u) + g0[i + GW + 1] * u) * v;
+    }
   }
-  ring.forEach(([r, c], j) => {
-    const x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY, z = g[r * gw + c];
-    const nx = c === 0 ? -1 : c === gw - 1 ? 1 : 0, ny = r === 0 ? 1 : r === gh - 1 ? -1 : 0, l = Math.hypot(nx, ny) || 1;
-    for (const [k, zz] of [[0, z], [1, BASE]]) {
-      const i = nTop + j * 2 + k;
+  // error of every possible split point, children before parents
+  const err = new Float32Array(GS * GS), nT = M * M * 2 - 2, nParent = nT - M * M;
+  for (let i = nT - 1; i >= 0; i--) {
+    let id = i + 2, ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0;
+    if (id & 1) { bx = by = cx = M; } else { ax = ay = cy = M; }
+    while ((id >>= 1) > 1) {
+      const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+      if (id & 1) { bx = ax; by = ay; ax = cx; ay = cy; } else { ax = bx; ay = by; bx = cx; by = cy; }
+      cx = mx; cy = my;
+    }
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1, mi = my * GS + mx;
+    let e1 = Math.abs((t[ay * GS + ax] + t[by * GS + bx]) / 2 - t[mi]);
+    if (i < nParent) {
+      const px = mx + my - ay, py = my + ax - mx;
+      e1 = Math.max(e1, err[((ay + py) >> 1) * GS + ((ax + px) >> 1)], err[((by + py) >> 1) * GS + ((bx + px) >> 1)]);
+    }
+    if (e1 > err[mi]) err[mi] = e1;
+  }
+  const vid = new Int32Array(GS * GS).fill(-1), vx = [], tri = [];
+  const V = (x, y) => { const k = y * GS + x; let v = vid[k]; if (v < 0) { v = vid[k] = vx.length; vx.push(k); } return v; };
+  const split = (ax, ay, bx, by, cx, cy) => {
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && err[my * GS + mx] > ERR) {
+      split(cx, cy, ax, ay, mx, my); split(bx, by, cx, cy, mx, my);
+    } else {
+      const a = V(ax, ay), b = V(bx, by), c = V(cx, cy);                       // counter-clockwise seen from above
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0) tri.push(a, b, c); else tri.push(a, c, b);
+    }
+  };
+  split(0, 0, M, M, M, 0); split(M, M, 0, 0, 0, M);
+  const ring = [];                                                             // border vertices, clockwise from NW
+  for (let c = 0; c <= M; c++) if (vid[c] >= 0) ring.push(c);
+  for (let r = 1; r <= M; r++) if (vid[r * GS + M] >= 0) ring.push(r * GS + M);
+  for (let c = M - 1; c >= 0; c--) if (vid[M * GS + c] >= 0) ring.push(M * GS + c);
+  for (let r = M - 1; r > 0; r--) if (vid[r * GS] >= 0) ring.push(r * GS);
+  const nTop = vx.length, NVT = nTop + ring.length * 2;
+  const pos = new Float32Array(NVT * 3), uv = new Float32Array(NVT * 2), nor = new Float32Array(NVT * 3);
+  const dx = (e0 - w0) / M * MX, dy = (n0 - s0) / M * MY, vWall = (D.texRows + 1) / (D.texRows + 2);
+  const lonAt = c => w0 + (e0 - w0) * c / M, latAt = r => n0 - (n0 - s0) * r / M;
+  for (let i = 0; i < nTop; i++) {
+    const k = vx[i], r = (k / GS) | 0, c = k - r * GS, lon = lonAt(c), lat = latAt(r);
+    pos[i * 3] = (lon - LON0) * MX; pos[i * 3 + 1] = (lat - LAT0) * MY; pos[i * 3 + 2] = t[k];
+    uv[i * 2] = (lon - W) / (E - W); uv[i * 2 + 1] = (N - lat) / (N - S) * D.texRows / (D.texRows + 2);
+    const cl = Math.max(c - 2, 0), cr = Math.min(c + 2, M), ru = Math.max(r - 2, 0), rd = Math.min(r + 2, M);
+    const nx = -(t[r * GS + cr] - t[r * GS + cl]) / ((cr - cl) * dx), ny = (t[ru * GS + c] - t[rd * GS + c]) / ((rd - ru) * dy);
+    const l = Math.hypot(nx, ny, 1);
+    nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = 1 / l;
+  }
+  ring.forEach((k, j) => {
+    const r = (k / GS) | 0, c = k - r * GS, x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY;
+    const nx = c === 0 ? -1 : c === M ? 1 : 0, ny = r === 0 ? 1 : r === M ? -1 : 0, l = Math.hypot(nx, ny) || 1;
+    for (const [q, zz] of [[0, t[k]], [1, BASE]]) {
+      const i = nTop + j * 2 + q;
       pos.set([x, y, zz], i * 3); uv.set([0.5, vWall], i * 2); nor.set([nx / l, ny / l, 0], i * 3);
     }
   });
-  const idx = new Uint32Array((gw - 1) * (gh - 1) * 6 + ring.length * 6); let k = 0;
-  for (let r = 0; r < gh - 1; r++) for (let c = 0; c < gw - 1; c++) {
-    const a = r * gw + c, b = a + 1, d = a + gw, e2 = d + 1;
-    idx.set([a, d, b, b, d, e2], k); k += 6;
-  }
+  const idx = new Uint32Array(tri.length + ring.length * 6); idx.set(tri);
+  let k = tri.length;
   for (let j = 0; j < ring.length; j++) {
     const a = nTop + j * 2, b = nTop + ((j + 1) % ring.length) * 2;
     idx.set([a, a + 1, b, b, a + 1, b + 1], k); k += 6;
   }
-  MGRID = {g, gw, gh, b: [w0, s0, e0, n0]};
+  window.__mesh = {vertices: nTop, triangles: tri.length / 3, full: GW * GH};
   return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
           indices: {value: idx, size: 1}};
 })();
 const TERRAIN = [{p: [LON0, LAT0, 0]}];
 
 // ---- layers ---------------------------------------------------------------------------------------------------------
+// Layers whose inputs did not change are handed back as the same instance, so deck skips them; only the moving
+// drops are rebuilt every frame. Anything left unused after a pass is dropped from the cache.
+const KEPT = new Map(); let USED = new Set();
+function keep(id, deps, make) {
+  const k = JSON.stringify(deps), c = KEPT.get(id);
+  USED.add(id);
+  if (c && c.k === k) return c.l;
+  const l = make(); KEPT.set(id, {k, l}); return l;
+}
+// A TripsLayer whose trail repeats every `period`: one pass draws every drop along a stream, where a plain
+// TripsLayer needs one full pass per drop.
+class DropsLayer extends TripsLayer {
+  getShaders() {
+    const sh = super.getShaders();
+    sh.inject = {...sh.inject,
+      'fs:#decl': sh.inject['fs:#decl'] + '\nuniform float period;\n',
+      'fs:#main-start': 'if (mod(currentTime - vTime, period) > trailLength) { discard; }',
+      'fs:DECKGL_FILTER_COLOR': 'color.a *= 1.0 - mod(currentTime - vTime, period) / trailLength;'};
+    return sh;
+  }
+  draw(params) {
+    params.uniforms = {...params.uniforms, period: this.props.period};
+    super.draw(params);
+  }
+}
+DropsLayer.layerName = 'DropsLayer';
+DropsLayer.defaultProps = {period: 1000};
 function waterLayers(id, data, getPath, timeScale, hmax) {
   const e = ex(), L = [], ut = {getPath: [e, state.dim, state.extrude, state.ind]};
-  L.push(new PathLayer({id: id + '-halo', data, getPath, getColor: [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
-    widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut}));
-  L.push(new PathLayer({id: id + '-core', data, getPath, getColor: [178, 218, 240, 175], getWidth: d => width(d.o),
+  L.push(keep(id + '-halo', ut, () => new PathLayer({id: id + '-halo', data, getPath, getColor: [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
+    widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})));
+  L.push(keep(id + '-core', ut, () => new PathLayer({id: id + '-core', data, getPath, getColor: [178, 218, 240, 175], getWidth: d => width(d.o),
     widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams',
-    parameters: ADD, updateTriggers: ut}));
+    parameters: ADD, updateTriggers: ut})));
   const span = timeScale === 1 ? D.dmax : hmax, gap = timeScale === 1 ? GAP : Math.max(3, hmax / 8);
   const n = Math.ceil(span / gap) + 1, now = state.t * (timeScale === 1 ? 1 : 1 / 260);
-  for (let k = 0; k < n; k++) L.push(new TripsLayer({
-    id: `${id}-drops-${k}`, data, getPath, getTimestamps: d => d.t, getColor: [235, 246, 252, 190],
+  L.push(new DropsLayer({
+    id: `${id}-drops`, data, getPath, getTimestamps: d => d.t, getColor: [235, 246, 252, 190],
     getWidth: d => width(d.o) + 0.8, widthUnits: 'pixels', capRounded: true, jointRounded: true,
-    trailLength: timeScale === 1 ? TRAIL : 0.85, fadeTrail: true, currentTime: (now + k * gap) % (n * gap),
+    trailLength: timeScale === 1 ? TRAIL : 0.85, fadeTrail: true, currentTime: now % (n * gap), period: gap,
     parameters: ADD, updateTriggers: ut}));
   return L;
 }
@@ -394,15 +454,16 @@ function hexFill(i) {
 }
 function layers() {
   const e = ex(), L = [];
+  USED = new Set();
   if (state.mode === 'terrain') {
-    L.push(new SimpleMeshLayer({
+    L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
-      textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}}));
-    if (BMESH && state.ovl.bld) L.push(new SimpleMeshLayer({
+      textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
+    if (BMESH && state.ovl.bld) L.push(keep('buildings', [BMESH_K, state.ground], () => new SimpleMeshLayer({
       id: 'buildings', data: TERRAIN, mesh: BMESH, getPosition: d => d.p, getColor: [228, 223, 214],
       texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
-      material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}, updateTriggers: {getPosition: BMESH_K}}));
+      material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
     if (state.ovl.flow) L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
   } else {
     L.push(new SolidPolygonLayer({
@@ -416,18 +477,18 @@ function layers() {
       getColor: [236, 235, 231, 40], getWidth: 1, widthUnits: 'pixels'}));
   }
   const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
-  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(new ScatterplotLayer({
+  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
     id: 'outlets', data: D.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
     radiusUnits: 'pixels', filled: true, getFillColor: [12, 13, 14, 220], stroked: true, getLineColor: [159, 205, 230],
     lineWidthUnits: 'pixels', getLineWidth: 1.5, pickable: true, parameters: {depthTest: false},
-    updateTriggers: {getPosition: [e, state.dim, state.mode]}}));
-  const svc = (D.services || []).filter(s => state.svc.has(s[2]));
-  if (svc.length) L.push(new ScatterplotLayer({
-    id: 'services', data: svc, getPosition: d => [d[0], d[1], state.mode === 'terrain' ? zMeshAt(d[0], d[1]) * e + lift() + 6 : 8],
+    updateTriggers: {getPosition: [e, state.dim, state.mode]}})));
+  if (state.svc.size && D.services) L.push(keep('services', [e, state.dim, state.mode, [...state.svc].sort()], () => new ScatterplotLayer({
+    id: 'services', data: D.services.filter(s => state.svc.has(s[2])), getPosition: d => [d[0], d[1], state.mode === 'terrain' ? zMeshAt(d[0], d[1]) * e + lift() + 6 : 8],
     getRadius: d => d[2] === 'hospital' ? 6 : 3.5, radiusUnits: 'pixels', getFillColor: d => rgb(SVC[d[2]][1]),
     stroked: true, getLineColor: [12, 13, 14], lineWidthUnits: 'pixels', getLineWidth: 1.2, pickable: true,
-    parameters: {depthTest: false}, updateTriggers: {getPosition: [e, state.dim, state.mode]}}));
+    parameters: {depthTest: false}, updateTriggers: {getPosition: [e, state.dim, state.mode]}})));
   if (state.trace && !state.trace.miss) L.push(...traceLayers());
+  for (const id of KEPT.keys()) if (!USED.has(id)) KEPT.delete(id);
   return L;
 }
 function zMeshAt(lon, lat) {        // nearest vertex height of the drawn mesh
@@ -482,7 +543,7 @@ async function loadBuildings() {
       const x0 = pos[p * 3], y0 = pos[p * 3 + 1], x1 = pos[q * 3], y1 = pos[q * 3 + 1];
       let nx = y1 - y0, ny = -(x1 - x0); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
       const w0 = v;
-      for (const [x, y, r] of [[x0, y0, -2], [x1, y1, -2], [x1, y1, h], [x0, y0, h]]) {
+      for (const [x, y, r] of [[x0, y0, -3], [x1, y1, -3], [x1, y1, h], [x0, y0, h]]) {
         pos[v * 3] = x; pos[v * 3 + 1] = y; nor[v * 3] = nx; nor[v * 3 + 1] = ny; ground[v] = g; rel[v] = r;
         uv[v * 2] = wu; uv[v * 2 + 1] = wv; v++;
       }
@@ -506,8 +567,8 @@ async function loadBuildings() {
 }
 function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
   if (!BLD) return;
-  const e = ex(), {pos, ground, rel} = BLD;
-  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + rel[i];
+  const e = ex(), {pos, ground, rel} = BLD, deep = 1 + 0.12 * e;   // wall feet go deeper with the relief
+  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
   BMESH = {attributes: {POSITION: {value: pos.slice(0, BLD.nv * 3), size: 3}, NORMAL: {value: BLD.nor.subarray(0, BLD.nv * 3), size: 3},
                         TEXCOORD_0: {value: BLD.uv.subarray(0, BLD.nv * 2), size: 2}},
            indices: {value: BLD.idx, size: 1}};
@@ -680,21 +741,27 @@ function indRow(k, i) {
 
 function traceLayers() {
   const T = state.trace, e = ex(), hexm = state.mode === 'hex';
-  const path = hexm ? T.hpts.map(([x, y], j) => [x, y, hexTop(T.cells[j]) + 10]) : pathZ(T.pts).map(([x, y, z]) => [x, y, z + 3]);
+  const ut = {getPath: [e, state.dim, state.mode, state.extrude, state.ind, T.k]};
+  if (T.pk !== JSON.stringify(ut)) {               // the lifted path, rebuilt only when it would change
+    T.pk = JSON.stringify(ut);
+    T.path = hexm ? T.hpts.map(([x, y], j) => [x, y, hexTop(T.cells[j]) + 10]) : pathZ(T.pts).map(([x, y, z]) => [x, y, z + 3]);
+    T.data = [T];
+  }
+  const path = T.path, data = T.data;
   const ts = hexm ? T.hts : T.ts, tl = ts[ts.length - 1] || 1, trail = Math.max(500, tl * 0.15);
-  const ut = {getPath: [e, state.dim, state.mode, state.extrude, state.ind, T.k]}, data = [T];
-  const ends = [{p: path[0], c: [210, 176, 122]}, {p: path[path.length - 1], c: [159, 205, 230]}];
   return [
-    new PathLayer({id: 'trace-halo', data, getPath: () => path, getColor: [210, 176, 122, 60], getWidth: 12,
-      widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut}),
-    new PathLayer({id: 'trace-core', data, getPath: () => path, getColor: [232, 204, 156, 245], getWidth: 3,
-      widthUnits: 'pixels', capRounded: true, jointRounded: true, updateTriggers: ut}),
+    keep('trace-halo', ut, () => new PathLayer({id: 'trace-halo', data, getPath: () => path, getColor: [210, 176, 122, 60], getWidth: 12,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})),
+    keep('trace-core', ut, () => new PathLayer({id: 'trace-core', data, getPath: () => path, getColor: [232, 204, 156, 245], getWidth: 3,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, updateTriggers: ut})),
     new TripsLayer({id: 'trace-drop', data, getPath: () => path, getTimestamps: () => ts, getColor: [255, 250, 240],
       getWidth: 7, widthUnits: 'pixels', capRounded: true, jointRounded: true, trailLength: trail, fadeTrail: true,
       currentTime: FLY.a && !hexm ? FLY.a.s : (state.t * 1.6) % (tl + trail), parameters: ADD, updateTriggers: ut}),
-    new ScatterplotLayer({id: 'trace-ends', data: ends, getPosition: d => d.p, getFillColor: d => d.c, getRadius: 5.5,
+    keep('trace-ends', ut, () => new ScatterplotLayer({id: 'trace-ends',
+      data: [{p: path[0], c: [210, 176, 122]}, {p: path[path.length - 1], c: [159, 205, 230]}],
+      getPosition: d => d.p, getFillColor: d => d.c, getRadius: 5.5,
       radiusUnits: 'pixels', stroked: true, getLineColor: [12, 13, 14], lineWidthUnits: 'pixels', getLineWidth: 2,
-      parameters: {depthTest: false}, updateTriggers: {getPosition: ut.getPath}}),
+      parameters: {depthTest: false}, updateTriggers: {getPosition: ut.getPath}})),
   ];
 }
 
@@ -743,9 +810,10 @@ const lighting = new LightingEffect({
   sun: new DirectionalLight({color: [255, 246, 232], intensity: 1.3, direction: [-1, 2, -2.2]})
 });
 const tip = $('tip');
+const DEV = new Set(location.hash.slice(1).split(','));   // #fps: frame-rate readout, #pdb: old drawing-buffer mode
 const dk = new Deck({
   parent: $('map'), viewState: VS, controller: {touchRotate: true, inertia: true},
-  effects: [lighting], useDevicePixels: DPR, glOptions: {preserveDrawingBuffer: true, antialias: true},
+  effects: [lighting], useDevicePixels: DPR, glOptions: {antialias: true, preserveDrawingBuffer: DEV.has('pdb')},
   onViewStateChange: ({viewState}) => { stopFly(); VS = viewState; dk.setProps({viewState: VS}); furniture(); },
   layers: layers(), getTooltip: null,
   onClick: ({x, y, layer, object}) => {
@@ -838,7 +906,18 @@ refresh(); furniture();
 loadBuildings().then(() => { window.__bldReady = BLD ? BLD.nv : 0; }).catch(e => { console.error('buildings', e); window.__bldReady = -1; });
 
 let last = performance.now();
+const HUD = DEV.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), {className: 'card'}) : null;
+if (HUD) Object.assign(HUD.style, {position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', padding: '6px 12px',
+                                   font: '12px ui-monospace, Menlo, monospace', zIndex: 9, pointerEvents: 'none'});
+let hudN = 0, hudT = last, hudWorst = 0;
 function tick(now) {
+  if (HUD) {
+    hudN++; hudWorst = Math.max(hudWorst, now - last);
+    if (now - hudT >= 1000) {
+      HUD.textContent = `${Math.round(hudN * 1000 / (now - hudT))} fps · worst frame ${Math.round(hudWorst)} ms · ${window.__mesh.triangles.toLocaleString()} terrain triangles`;
+      hudN = 0; hudT = now; hudWorst = 0;
+    }
+  }
   if (state.run) { state.t = (state.t + (now - last) * 0.9) % 1e9; dk.setProps({layers: layers()}); }
   flyStep(now);
   last = now; requestAnimationFrame(tick);
