@@ -58,7 +58,10 @@ def main():
     ap.add_argument("--out-dir", default=None, help="default: the folder of --ndsm")
     ap.add_argument("--compare", default=None, help="sample canopy_fraction.tif to compare with (small bbox only)")
     ap.add_argument("--keep-raw", action="store_true")
+    ap.add_argument("--mask-aoi", action=argparse.BooleanOptionalAction, default=None,
+                    help="mask outside randstad_land + 500 m (default: True unless --compare is set)")
     a = ap.parse_args()
+    do_mask = (a.compare is None) if a.mask_aoi is None else a.mask_aoi
 
     t0 = time.time()
     ndsm = Path(a.ndsm)
@@ -108,10 +111,24 @@ def main():
                     s_max = hi if s_max is None else max(s_max, hi)
                 print(f"  strip rows {r0}-{r1} of {h}", flush=True)
 
-    from rio_cogeo.cogeo import cog_translate
-    from rio_cogeo.profiles import cog_profiles
-    cog_translate(str(raw), str(out), cog_profiles.get("deflate"), nodata=NODATA,
-                  overview_resampling="average", in_memory=False, quiet=True)
+    steps = [
+        "input: ndsm (5 m, negatives already set to 0)",
+        f"binary canopy = nDSM > {HEIGHT_THRESHOLD_M} m on valid pixels",
+        "2x2 block mean -> 10 m fraction in [0, 1], computed in row strips",
+        f"NoData where fewer than {MIN_VALID_OF_4} of 4 source pixels are valid",
+        "buildings NOT removed (M3 applies the M1 building mask)",
+    ]
+    cov_stats = None
+    if do_mask:
+        from prod_common import mask_tif_to_cog, write_prod_qa
+        print("masking canopy_fraction to randstad_land + 500 m & writing COG ...", flush=True)
+        cov_stats = mask_tif_to_cog(raw, out)
+        steps.append("masked to NoData (-9999) outside randstad_land + 500 m, converted to COG")
+    else:
+        from rio_cogeo.cogeo import cog_translate
+        from rio_cogeo.profiles import cog_profiles
+        cog_translate(str(raw), str(out), cog_profiles.get("deflate"), nodata=NODATA,
+                      overview_resampling="average", in_memory=False, quiet=True)
 
     period = "AHN (see ndsm.json)"
     nj = ndsm.with_suffix(".json")
@@ -123,16 +140,12 @@ def main():
         output_resolution_m=10,
         resampling_method="2x2 block mean of binary (nDSM > 2 m)",
         acquisition_period=period,
-        processing_steps=[
-            "input: ndsm (5 m, negatives already set to 0)",
-            f"binary canopy = nDSM > {HEIGHT_THRESHOLD_M} m on valid pixels",
-            "2x2 block mean -> 10 m fraction in [0, 1], computed in row strips",
-            f"NoData where fewer than {MIN_VALID_OF_4} of 4 source pixels are valid",
-            "buildings NOT removed (M3 applies the M1 building mask)",
-        ],
+        processing_steps=steps,
         effective_resolution_note=("Computed from 5 m nDSM; 10 m is the 2x2 aggregation. "
                                    "Includes buildings taller than 2 m."),
     )
+    if cov_stats is not None:
+        write_prod_qa("canopy_fraction", out, cov_stats, "randstad_land + 500 m", vmin=0.0, vmax=1.0)
     if not a.keep_raw:
         raw.unlink()
 

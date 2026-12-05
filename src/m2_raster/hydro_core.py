@@ -131,6 +131,13 @@ def process_tile(h3_id, mosaic_path, out_root, work_dir, buffer_m=BUFFER_M, max_
         mosaic_bounds = tuple(src.bounds)
     poly, core, window = tile_geometry(h3_id, mosaic_bounds, buffer_m)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if core[0] >= core[2] or core[1] >= core[3]:
+        # hexagon does not overlap the mosaic (only its buffer does): no rasters are written
+        info = {"h3_id": h3_id, "status": "outside_mosaic", "hex_pixels": 0, "valid_pixels": 0,
+                "bluespot_pixels": 0, "seconds": round(time.time() - t0, 1)}
+        done.write_text(json.dumps(info, indent=1), encoding="utf-8")
+        print(f"{h3_id}: outside the DTM mosaic, skipped (no rasters)")
+        return info
     Path(work_dir).mkdir(parents=True, exist_ok=True)
     tmp = Path(work_dir) / f"window_{h3_id}.tif"
 

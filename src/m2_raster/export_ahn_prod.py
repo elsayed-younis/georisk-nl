@@ -200,6 +200,8 @@ def main():
     ap.add_argument("--download-only", action="store_true")
     ap.add_argument("--allow-missing-windows", action="store_true")
     ap.add_argument("--keep-intermediate", action="store_true")
+    ap.add_argument("--mask-aoi", action=argparse.BooleanOptionalAction, default=None,
+                    help="mask nDSM outside randstad_land + 500 m (default: True for prod bbox, False for --bbox)")
     a = ap.parse_args()
 
     bbox = tuple(int(v) if float(v).is_integer() else v for v in a.bbox)
@@ -208,6 +210,7 @@ def main():
         sys.exit("bbox must be on the 5 m grid (all coordinates multiples of 5)")
     if bbox == DEFAULT_BBOX and not a.confirm_prod:
         sys.exit("default prod bbox needs --confirm-prod")
+    do_mask = (bbox == DEFAULT_BBOX) if a.mask_aoi is None else a.mask_aoi
 
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -246,11 +249,6 @@ def main():
     print("fill + nDSM in strips ...", flush=True)
     st = process_strips(dtm_raw, dsm_raw, dtm_out, ndsm_raw, width, height, transform)
 
-    from rio_cogeo.cogeo import cog_translate
-    from rio_cogeo.profiles import cog_profiles
-    cog_translate(str(ndsm_raw), str(ndsm_out), cog_profiles.get("deflate"), nodata=NODATA,
-                  overview_resampling="average", in_memory=False, quiet=True)
-
     total = max(st["px_total"], 1)
     notes = {
         "bbox_28992": list(bbox), "px_total": st["px_total"],
@@ -267,6 +265,26 @@ def main():
     }
     (out_dir / "ndsm_qa_notes.json").write_text(json.dumps(notes, indent=2), encoding="utf-8")
 
+    steps = [
+        f"PDOK AHN WCS 1.0.0 coverages dsm_05m and dtm_05m, EPSG:28992, requested at 5 m in {TILE_PX}x{TILE_PX} px windows",
+        f"DTM gaps filled with rasterio fillnodata in row strips (max search {FILL_DISTANCE_PX} px = {FILL_DISTANCE_PX * RES} m); larger gaps (water) stay nodata",
+        "ndsm = DSM - DTM at 5 m (buildings not removed)",
+        f"negative values set to 0: {notes['negative_pixels']} pixels ({notes['negative_pct_of_valid']}% of valid)",
+        f"windows left NoData (missing): {len(missing)}",
+    ]
+    cov_stats = None
+    if do_mask:
+        from prod_common import mask_tif_to_cog, write_prod_qa
+        print("masking nDSM to randstad_land + 500 m & writing COG ...", flush=True)
+        cov_stats = mask_tif_to_cog(ndsm_raw, ndsm_out)
+        steps.append("masked to NoData (-9999) outside randstad_land + 500 m, converted to COG")
+    else:
+        from rio_cogeo.cogeo import cog_translate
+        from rio_cogeo.profiles import cog_profiles
+        cog_translate(str(ndsm_raw), str(ndsm_out), cog_profiles.get("deflate"), nodata=NODATA,
+                      overview_resampling="average", in_memory=False, quiet=True)
+        steps.append("nodata -9999 where DSM or DTM is missing, converted to COG")
+
     write_sidecar(
         ndsm_out,
         source_resolution_m=0.5,
@@ -275,17 +293,13 @@ def main():
                            "of 0.5 m on the Golden Tile: MAE 0.44 m DSM and 0.03 m DTM)"),
         acquisition_period=f"AHN as served by PDOK WCS (dsm_05m, dtm_05m), retrieved {date.today().isoformat()}; "
                            "flight years per AHN release",
-        processing_steps=[
-            f"PDOK AHN WCS 1.0.0 coverages dsm_05m and dtm_05m, EPSG:28992, requested at 5 m in {TILE_PX}x{TILE_PX} px windows",
-            f"DTM gaps filled with rasterio fillnodata in row strips (max search {FILL_DISTANCE_PX} px = {FILL_DISTANCE_PX * RES} m); larger gaps (water) stay nodata",
-            "ndsm = DSM - DTM at 5 m (buildings not removed)",
-            f"negative values set to 0: {notes['negative_pixels']} pixels ({notes['negative_pct_of_valid']}% of valid)",
-            f"windows left NoData (missing): {len(missing)}",
-            "nodata -9999 where DSM or DTM is missing, converted to COG",
-        ],
+        processing_steps=steps,
         effective_resolution_note=("Native 0.5 m; delivered at 5 m (M0 decision) to keep the Randstad run feasible. "
                                    "DTM and DSM are intermediate and not delivered."),
     )
+    if cov_stats is not None:
+        write_prod_qa("ndsm", ndsm_out, cov_stats, "randstad_land + 500 m", vmin=0.0,
+                      extra={"ndsm_qa_notes": notes})
 
     if not a.keep_intermediate:
         for p in (dtm_raw, dsm_raw, ndsm_raw):

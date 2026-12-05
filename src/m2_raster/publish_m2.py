@@ -29,12 +29,14 @@ VERSION = "v1"
 PROCESSING_VERSION = "m2_raster_v2"
 
 S2 = "Sentinel-2 SR Harmonized (GEE COPERNICUS/S2_SR_HARMONIZED)"
-LS = ("Landsat 8/9 Collection 2 Level-2 Tier 1 (USGS), read from Microsoft Planetary Computer "
-      "STAC landsat-c2-l2 (export_lst_pc.py)")
+LS_SAMPLE = ("Landsat 8/9 Collection 2 Level-2 Tier 1 (USGS), read from Microsoft Planetary Computer "
+             "STAC landsat-c2-l2 (export_lst_pc.py)")
+LS_PROD = "Landsat 8/9 Collection 2 Level-2 Tier 1 (USGS, via GEE export_lst_prod.py)"
 ERA5 = "ERA5-Land Daily Aggregated (via GEE), 2022-2025"
 AHN = "AHN DTM/DSM 0.5 m via PDOK WCS (dtm_05m / dsm_05m)"
 IMD = ("Copernicus CLMS Imperviousness Density 2024 (10 m), "
        "CLMS_NVLCC_IMD_S2024_R10m tiles E39N32 + E40N32, manual download job 17911")
+IMD_PROD = "Copernicus CLMS Imperviousness Density 2024 (10 m, EPSG:3035) via CLMS API"
 
 # Licence wording follows docs/ATTRIBUTIONS.md
 LIC_FREE = "Free & Open"
@@ -45,7 +47,7 @@ LIC_CLMS = "Free & Open (Attribution Required)"
 # name: (source_id, license, vmin, vmax, extra check kwargs)
 PRODUCTS = {
     "ndvi": (S2, LIC_FREE, -1.0, 1.0, {}),
-    "lst_c": (LS, LIC_FREE, -10.0, 70.0, {}),
+    "lst_c": (LS_SAMPLE, LIC_FREE, -10.0, 70.0, {}),
     "water_mask": (S2 + ", SCL class 6", LIC_FREE, None, None,
                    {"dtype": "uint8", "nodata": 255, "allowed": {0, 1, 255}}),
     "rain_annual_mm": (ERA5, LIC_C3S, 0.0, None, {}),
@@ -59,7 +61,17 @@ PRODUCTS = {
     "imperviousness": (IMD, LIC_CLMS, 0.0, 100.0, {}),
 }
 
+PROD_EXTRAS = {
+    "dtm": ("AHN DTM 0.5 m via PDOK WCS (dtm_05m), delivered at 5 m", LIC_CCBY, None, None, {}),
+    "terrain_rgb": ("AHN DTM 5 m via PDOK WCS (Mapbox Terrain-RGB PMTiles, zoom 8-13)", LIC_CCBY, None, None, {}),
+}
+
 NOTES = {
+    "dtm": ["Intermediate/supporting 5 m bare-earth DTM COG masked to randstad_land + 500 m."],
+    "terrain_rgb": [
+        "Mapbox Terrain-RGB PNG tiles in PMTiles archive (zoom 8-13) for web 3D terrain display only.",
+        "NoData (water gaps and outside the AOI) written as 0 m: display only, not for analysis.",
+    ],
     "ndsm": [
         "Delivered at 5 m (ADR-019). Negative nDSM values set to 0 and flagged (see ndsm_qa_notes in qa_report.json).",
         "Extreme maxima were not independently verified.",
@@ -113,10 +125,7 @@ def refresh_imperviousness_sidecar(tif):
 
 
 # Products whose prod provenance is not settled yet: upload refused even with --confirm-prod.
-PROD_BLOCKED = {
-    "imperviousness": "source_id/notes still describe the Golden Tile manual download (prod must use CLMS API)",
-    "lst_c": "prod LST source (GEE vs Planetary Computer) is waiting for M0",
-}
+PROD_BLOCKED = {}
 
 
 def check_upload_gate(args, run_mode):
@@ -144,12 +153,73 @@ def check_upload_gate(args, run_mode):
         raise SystemExit(f"prod upload refused for {args.only}: {PROD_BLOCKED[args.only]}")
 
 
+def _build_terrain_rgb(folder, prod):
+    pmtiles_path = folder / "terrain_rgb.pmtiles"
+    qa_src_path = folder / "qa_report.json"
+    if not pmtiles_path.exists():
+        raise SystemExit(f"terrain_rgb: missing {pmtiles_path}")
+    if not qa_src_path.exists():
+        raise SystemExit(f"terrain_rgb: missing {qa_src_path}")
+    qa_src = json.loads(qa_src_path.read_text(encoding="utf-8"))
+    digest = sha256(pmtiles_path)
+    if qa_src.get("checksum_sha256") != digest:
+        raise SystemExit("terrain_rgb: qa_report checksum does not match terrain_rgb.pmtiles")
+    from pmtiles.reader import MmapSource, Reader
+    with open(pmtiles_path, "rb") as f:
+        hdr = Reader(MmapSource(f)).header()
+    assert hdr.get("max_zoom", 0) >= hdr.get("min_zoom", 0), "terrain_rgb: invalid zoom range"
+
+    now = datetime.now(timezone.utc)
+    out = WORK / ("publish_prod" if prod else "publish") / "terrain_rgb"
+    out.mkdir(parents=True, exist_ok=True)
+    src_id, lic, _, _, _ = PROD_EXTRAS["terrain_rgb"]
+    notes = list(NOTES["terrain_rgb"])
+    product = {
+        "dataset_id": "silver/tiles/terrain_rgb",
+        "owner_module": "M2",
+        "source_id": src_id,
+        "crs": "EPSG:3857",
+        "temporal_reference": "AHN as served by PDOK WCS (dtm_05m)",
+        "retrieval_date": now.date().isoformat(),
+        "version": VERSION,
+        "processing_version": PROCESSING_VERSION,
+        "license": lic,
+        "checksum_sha256": digest,
+        "qa_report_ref": "qa_report.json",
+        "notes": notes,
+    }
+    qa = {
+        "dataset_id": product["dataset_id"],
+        "generated_at": now.isoformat(),
+        "run_mode": "prod" if prod else RUN_MODE,
+        "status": "PASS",
+        "source_dir": str(folder),
+        **qa_src,
+        "notes": list(dict.fromkeys(notes + qa_src.get("notes", []))),
+    }
+    pj, qj = out / "product.json", out / "qa_report.json"
+    pj.write_text(json.dumps(product, indent=2, ensure_ascii=False), encoding="utf-8")
+    qj.write_text(json.dumps(qa, indent=2, ensure_ascii=False), encoding="utf-8")
+    rqa = {
+        "valid_pixel_pct": 100.0,
+        "stats": {"min": f"z{qa_src['zoom'][0]}", "mean": f"{qa_src['tiles']} tiles", "max": f"z{qa_src['zoom'][1]}"},
+    }
+    return [pmtiles_path, pj, qj], product, {}, rqa
+
+
 def build(name, src_root=None, prod=False):
-    src_id, lic, vmin, vmax, kw = PRODUCTS[name]
+    catalog = {**PRODUCTS, **PROD_EXTRAS} if prod else PRODUCTS
+    src_id, lic, vmin, vmax, kw = catalog[name]
     folder = SILVER / name
     if src_root is not None:  # prod dry run: products live outside silver
         src_root = Path(src_root)
-        folder = src_root / name if (src_root / name / f"{name}.tif").exists() else src_root
+        if name == "terrain_rgb":
+            folder = src_root / name if (src_root / name / "terrain_rgb.pmtiles").exists() else src_root
+        else:
+            folder = src_root / name if (src_root / name / f"{name}.tif").exists() else src_root
+    if name == "terrain_rgb":
+        return _build_terrain_rgb(folder, prod)
+
     run_mode = "prod" if prod else RUN_MODE
     tif = folder / f"{name}.tif"
     side = folder / f"{name}.json"
@@ -181,8 +251,27 @@ def build(name, src_root=None, prod=False):
         crs, dtype, nodata = str(ds.crs), ds.dtypes[0], ds.nodata
 
     notes = list(NOTES.get(name, []))
+    if prod and name == "lst_c":
+        src_id = LS_PROD
+        notes = [
+            "Native 100 m (TIRS), delivered at 30 m.",
+            "SCHEMA v1.1 range [-10, 70] degC; pixels outside are set to NoData (not clipped); see lst_qa_notes in qa_report.json.",
+            "Computed in Google Earth Engine (export_lst_prod.py, USGS Landsat 8/9 C2 L2 Tier 1, Jun-Aug 2022-2026).",
+        ]
+    if prod and name == "imperviousness":
+        src_id = IMD_PROD
+        notes = [
+            "Reference year 2024 (CLMS Imperviousness Density 2024, 10 m); 2018 version rejected by M0.",
+            "Downloaded via CLMS API (export_imperviousness_prod.py); raw tiles archived in bronze.",
+            "Reprojected from EPSG:3035 to EPSG:28992 with nearest neighbour (not 1:1 with the source grid).",
+        ]
     if run_mode == "sample":
         notes.append("Golden Tile sample extract only, not the full Randstad.")
+
+    prod_qa_src = {}
+    if prod and (folder / "qa_report.json").exists():
+        prod_qa_src = json.loads((folder / "qa_report.json").read_text(encoding="utf-8"))
+        notes = list(dict.fromkeys(notes + prod_qa_src.get("notes", [])))
 
     now = datetime.now(timezone.utc)
     out = WORK / ("publish_prod" if prod else "publish") / name
@@ -221,6 +310,9 @@ def build(name, src_root=None, prod=False):
     }
     if prod:
         qa["source_dir"] = str(folder)
+        for k in ("coverage", "tiles_outside_dtm", "depth_review", "source_notes"):
+            if k in prod_qa_src:
+                qa[k] = prod_qa_src[k]
     extra_files = {"ndsm": ("ndsm_qa_notes", "ndsm_qa_notes.json"),
                    "lst_c": ("lst_qa_notes", "lst_qa_notes.json")}
     if name in extra_files:
@@ -247,9 +339,10 @@ def main():
                     help="folder with the prod products (<root>/<name>/<name>.tif or <root>/<name>.tif)")
     args = ap.parse_args()
 
+    catalog = {**PRODUCTS, **PROD_EXTRAS} if args.prod else PRODUCTS
     names = [args.only] if args.only else list(PRODUCTS)
     for n in names:
-        if n not in PRODUCTS:
+        if n not in catalog:
             raise SystemExit(f"unknown product {n}")
     check_upload_gate(args, RUN_MODE)
 
@@ -267,8 +360,9 @@ def main():
         if not args.upload:
             continue
         from common.lake import publish
+        target = "tiles/terrain_rgb" if n == "terrain_rgb" else f"rasters/{n}"
         manifest = publish(
-            "silver", f"rasters/{n}", files, "M2",
+            "silver", target, files, "M2",
             extra={"product_version": VERSION, "processing_version": PROCESSING_VERSION},
             run_mode=RUN_MODE,
         )

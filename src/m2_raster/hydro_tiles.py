@@ -100,7 +100,7 @@ def run_tiles(ids, dtm, out_root, buffer_m):
     return failed
 
 
-def stitch(ids, out_root, mosaic_dir, keep_raw=False):
+def stitch(ids, out_root, mosaic_dir, keep_raw=False, grid_bounds=None):
     from rio_cogeo.cogeo import cog_translate
     from rio_cogeo.profiles import cog_profiles
 
@@ -109,6 +109,11 @@ def stitch(ids, out_root, mosaic_dir, keep_raw=False):
     missing = [h for h in ids if not is_done(out_root, h)]
     if missing:
         sys.exit(f"cannot stitch: {len(missing)} tiles not done, e.g. {missing[:3]}")
+    empty = [h for h in ids
+             if '"outside_mosaic"' in (out_root / h / "_done.json").read_text(encoding="utf-8")]
+    if empty:
+        print("skipping tiles outside the DTM mosaic:", ", ".join(empty))
+        ids = [h for h in ids if h not in empty]
 
     for product in PRODUCTS:
         files = [out_root / h / f"{product}.tif" for h in ids]
@@ -129,6 +134,11 @@ def stitch(ids, out_root, mosaic_dir, keep_raw=False):
                 b = s.bounds
                 lefts.append(b.left); bottoms.append(b.bottom); rights.append(b.right); tops.append(b.top)
         minx, miny, maxx, maxy = min(lefts), min(bottoms), max(rights), max(tops)
+        if grid_bounds is not None:
+            gx0, gy0, gx1, gy1 = grid_bounds
+            if minx < gx0 or miny < gy0 or maxx > gx1 or maxy > gy1:
+                sys.exit("tiles extend outside the DTM grid")
+            minx, miny, maxx, maxy = gx0, gy0, gx1, gy1
         width = int(round((maxx - minx) / RES_M))
         height = int(round((maxy - miny) / RES_M))
         print(f"\n{product}: mosaic {width} x {height} px ({width * height / 1e6:.0f} M px)")
@@ -206,7 +216,11 @@ def main():
         return
     if a.tiles:
         sys.exit("stitch needs all tiles: run without --tiles (or use --no-stitch for a dry-run)")
-    stitch(all_ids, a.out, mosaic_dir, a.keep_raw)
+    grid_bounds = None
+    if a.dtm:
+        with rasterio.open(a.dtm) as src:
+            grid_bounds = tuple(src.bounds)
+    stitch(all_ids, a.out, mosaic_dir, a.keep_raw, grid_bounds)
 
 
 if __name__ == "__main__":
