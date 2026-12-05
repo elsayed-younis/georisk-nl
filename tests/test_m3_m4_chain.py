@@ -25,10 +25,15 @@ def chain(tmp_path, monkeypatch):
     return calls, tmp_path
 
 
-def qa(tmp, m3="PASS", m4="PASS"):
-    for d, st in ((tmp / "m3" / "out" / "master_table", m3), (tmp / "m4" / "out" / "final_livability_table", m4)):
+def qa(tmp, m3="PASS", m4="PASS", table=b"PAR1-new", checked=None):
+    """Release folders of a check stage: M4 was built on the master table `checked` (default: the current one)."""
+    m3d, m4d = tmp / "m3" / "out" / "master_table", tmp / "m4" / "out" / "final_livability_table"
+    for d, st in ((m3d, m3), (m4d, m4)):
         d.mkdir(parents=True, exist_ok=True)
         (d / "qa_report.json").write_text(json.dumps({"checks": {"status": st}}))
+    (m3d / "master_table.parquet").write_bytes(table)
+    sha = rp.sha256(m3d / "master_table.parquet")[:12] if checked is None else checked
+    (m4d / "product.json").write_text(json.dumps({"source_run_ids": {"master_table": f"local:{sha}"}}))
 
 
 def test_check_stage_uploads_nothing(chain):
@@ -53,9 +58,15 @@ def test_upload_needs_pass_on_both_and_uses_the_published_run(chain, monkeypatch
         [{"requested": "master/h3_cells", "run_id": "cells-run"},
          {"requested": "master/master_table", "run_id": "old-run"},
          {"requested": "master/master_table", "run_id": "new-run"}]))
-    rp.main(["--upload", "--supersede"])
+    # M4 PASS, but checked on an older master table: refused
+    qa(tmp, checked="0" * 12)
+    with pytest.raises(SystemExit, match="M4 was checked on 'local:000000000000'"):
+        rp.main(["--upload", "--only", "m3_publish"])
+    assert calls == []
+    qa(tmp)
+    rp.main(["--upload", "--supersede", "--m3-only", "master_table"])
     up = calls[7:]
-    assert up[0] == ["publish_m3.py", "--upload", "--supersede"]
+    assert up[0] == ["publish_m3.py", "--upload", "--supersede", "--only", "master_table"]
     assert up[1] == ["fetch_master.py", "--run-id", "new-run"]
     assert [c[0] for c in up[2:]] == ["build_risk.py", "report_m4.py", "publish_m4.py"]
     assert up[-1] == ["publish_m4.py", "--upload", "--supersede"]

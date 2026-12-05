@@ -14,6 +14,10 @@ Upload stage (--upload; prod also needs --confirm-prod), only after a check stag
   m3_publish publish_m3.py --upload
   m4_fetch   fetch_master.py --run-id <master_table run just published>
   m4_build, m4_report, m4_publish
+publish_m3.py / publish_m4.py know what is already uploaded from data/m3[/prod]/work/run_ids.json and
+data/m4[/prod]/work/run_ids.json on this machine: a corrected run (--supersede) must start from the checkout that
+holds those logs, otherwise the superseded run_id is not recorded. --m3-only master_table keeps a corrected run
+from re-uploading h3_cells and building_cell_map.
 The run_ids are printed and written to data/m3[/prod]/work/chain_run_ids.json. Afterwards pin the master_table
 run_id in config/m4_inputs.yaml and post the run_ids on the coordination issue.
 
@@ -31,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from m3_utils import DATA, OUT, ROOT, RUN_MODE  # noqa: E402
+from m3_utils import DATA, OUT, ROOT, RUN_MODE, sha256  # noqa: E402
 
 M3 = Path(__file__).resolve().parent
 M4 = ROOT / "src" / "m4_risk"
@@ -68,7 +72,8 @@ def command(step, args, dry_run=False):
         "m3_master": [py, str(M3 / "build_master.py")],
         "m3_plan": [py, str(M3 / "publish_m3.py")] + (["--supersede"] if args.supersede else []),
         "m3_publish": [py, str(M3 / "publish_m3.py")] + pub
-                      + (["--allow-local-inputs"] if args.allow_local_inputs else []),
+                      + (["--allow-local-inputs"] if args.allow_local_inputs else [])
+                      + (["--only", args.m3_only] if args.m3_only else []),
         "m4_local": [py, str(M4 / "fetch_master.py"), "--local"],
         "m4_build": [py, str(M4 / "build_risk.py")],
         "m4_report": [py, str(M4 / "report_m4.py")],
@@ -77,12 +82,21 @@ def command(step, args, dry_run=False):
 
 
 def check_gate():
-    """Both QA reports of the check stage must be PASS before anything is uploaded."""
+    """Before anything is uploaded: both QA reports of the check stage are PASS, and the M4 check was made on the
+    master table that is about to go up (not on an older build)."""
+    m4 = M4_DATA / "out" / "final_livability_table"
     got = {"master_table": qa_status(OUT / "master_table"),
-           "final_livability_table (on the local master table)": qa_status(M4_DATA / "out" / "final_livability_table")}
+           "final_livability_table (on the local master table)": qa_status(m4)}
     bad = {k: v for k, v in got.items() if v != "PASS"}
     if bad:
         raise SystemExit(f"upload refused: QA is not PASS for {bad}; nothing was uploaded")
+    table = OUT / "master_table" / "master_table.parquet"
+    want = f"local:{sha256(table)[:12]}"
+    meta = json.loads((m4 / "product.json").read_text(encoding="utf-8")) if (m4 / "product.json").exists() else {}
+    seen = (meta.get("source_run_ids") or {}).get("master_table")
+    if seen != want:
+        raise SystemExit(f"upload refused: M4 was checked on {seen!r}, the master table to upload is {want}; "
+                         "run the m4_local and m4_build steps again; nothing was uploaded")
 
 
 def main(argv=None):
@@ -91,6 +105,8 @@ def main(argv=None):
     ap.add_argument("--confirm-prod", action="store_true", help="required with --upload when RUN_MODE=prod")
     ap.add_argument("--supersede", action="store_true", help="publish corrected new runs of products already uploaded")
     ap.add_argument("--allow-local-inputs", action="store_true", help="sample only, passed to publish_m3.py")
+    ap.add_argument("--m3-only", choices=["h3_cells", "master_table", "building_cell_map"],
+                    help="upload only this M3 product (publish_m3.py --only), e.g. a corrected master_table")
     ap.add_argument("--only", nargs="*", help=f"run only these steps: {' '.join(CHECK + UPLOAD[:2] + UPLOAD[-1:])}")
     ap.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
     a = ap.parse_args(argv)
