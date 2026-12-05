@@ -839,7 +839,7 @@ window.__drop = inspect;
 // Select a cell by index (top-10 row, search hit, shared link): opens its inspector and, unless told not to, flies there.
 function selectCell(i, o = {}) {
   const [lon, lat] = HEXC[i], go = o.fly !== false;
-  inspect(lon, lat, {cell: i, follow: false, moved: go});
+  inspect(lon, lat, {cell: i, follow: false, moved: true});
   if (!go) return;
   const zoom = Math.max(VS.zoom, 13.2), mpp = 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * Math.pow(2, zoom));
   flyTo({longitude: lon, latitude: lat - (NARROW ? window.innerHeight * 0.2 * mpp / MY : 0), zoom}, 1100);
@@ -977,7 +977,7 @@ function traceLayers() {
       widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})),
     keep('trace-core', ut, () => new PathLayer({id: 'trace-core', data, getPath: () => path, getColor: [232, 204, 156, 245], getWidth: 3,
       widthUnits: 'pixels', capRounded: true, jointRounded: true, updateTriggers: ut})),
-    new TripsLayer({id: 'trace-drop', data, getPath: () => path, getTimestamps: () => ts, getColor: [255, 250, 240],
+    (state.ovl.flow || FLY.a) && new TripsLayer({id: 'trace-drop', data, getPath: () => path, getTimestamps: () => ts, getColor: [255, 250, 240],
       getWidth: 7, widthUnits: 'pixels', capRounded: true, jointRounded: true, trailLength: trail, fadeTrail: true,
       currentTime: FLY.a && !hexm ? FLY.a.s : (state.t * 1.6) % (tl + trail), parameters: ADD, updateTriggers: ut}),
     keep('trace-ends', ut, () => new ScatterplotLayer({id: 'trace-ends',
@@ -985,7 +985,7 @@ function traceLayers() {
       getPosition: d => d.p, getFillColor: d => d.c, getRadius: 5.5,
       radiusUnits: 'pixels', stroked: true, getLineColor: [12, 13, 14], lineWidthUnits: 'pixels', getLineWidth: 2,
       parameters: {depthTest: false}, updateTriggers: {getPosition: ut.getPath}})),
-  ];
+  ].filter(Boolean);
 }
 
 // ---- shared filter: the legend and the analytics drawer both write here; the map and every count read it ----------
@@ -1056,7 +1056,7 @@ function unknownWhy() {                            // what the unknown cells hav
   D.hexes.forEach((h, i) => { if (rcOf(i) !== 'unknown') return; n++; const seen = new Set();
     for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); c[r] = (c[r] || 0) + 1; } } });
   const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
-  return {n, text: top.length ? `missing_reason ${top.join(' / ')}` : 'no class from M4'};
+  return {n, text: top.length ? ` Seen in these cells: ${top.join(', ')}.` : ''};
 }
 const UNK = M4 ? unknownWhy() : {n: 0, text: ''};
 function renderLegend() {
@@ -1074,7 +1074,7 @@ function renderLegend() {
       `<i style="background:${RC[c]}"></i>${c}<span class="num" style="margin-left:auto;color:var(--dim)">${fmt(n[c] || 0)}</span></button>`).join('')}` +
       `<div class="cat" style="color:var(--dim)">all cells<span class="num" style="margin-left:auto">${fmt(tot)}</span></div></div>` +
       `<div class="note">From livability score: low ≥ ${M4.thresholds.low}, moderate ≥ ${M4.thresholds.moderate}, elevated ≥ ${M4.thresholds.elevated}. Click a class to filter.</div>` +
-      (n.unknown ? `<div class="gov">unknown (${fmt(n.unknown)}) = unmeasured, ${UNK.text}; never treated as 0 or as low risk.</div>` : '');
+      (n.unknown ? `<div class="gov">unknown (${fmt(n.unknown)}) = no class from M4.${UNK.text} Never treated as 0 or as low risk.</div>` : '');
   } else {
     const s = scaleOf(k), back = v => s.log ? Math.pow(10, v) : v;
     const tick = v => IND[k].unit === '0..1' ? fmt(back(v) * 100, 0) + '%' : fmt(back(v), digits(k));
@@ -1461,7 +1461,7 @@ function bldStatus(ok) {
 
 // ---- render loop: runs only while something moves (water playing and visible, or a follow flight) --------------------
 function animating() {
-  return !document.hidden && !GLDEAD && ((state.run && (state.ovl.flow || !!(state.trace && !state.trace.miss))) || !!FLY.a || !!HUD);
+  return !document.hidden && !GLDEAD && ((state.run && state.ovl.flow) || !!FLY.a || !!HUD);
 }
 function loopGate() {
   if (animating()) {

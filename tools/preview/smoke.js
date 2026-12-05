@@ -10,12 +10,13 @@ const path = require('path');
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=metal', '--ignore-gpu-blocklist'] });
   let failed = 0;
   const ok = (name, cond, info = '') => { if (!cond) failed++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${info === '' ? '' : '  [' + info + ']'}`); };
-  const open = async (hash = '', { width = 1440, height = 900, dpr = 1, init } = {}) => {
+  const open = async (hash = '', { width = 1440, height = 900, dpr = 1, init, expectWarn = false } = {}) => {
     const ctx = await b.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, acceptDownloads: true });
     if (init) await ctx.addInitScript(init);
     const p = await ctx.newPage();
     p.errs = [];
-    p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text().slice(0, 200)); });
+    // handled failures are logged as warnings (deck, buildings, save 4k): on a healthy run they count as errors too
+    p.on('console', m => { if (m.type() === 'error' || (!expectWarn && m.type() === 'warning' && /^(deck|buildings|save 4k)/.test(m.text()))) p.errs.push(m.text().slice(0, 200)); });
     p.on('pageerror', e => p.errs.push('pageerror ' + String(e).slice(0, 200)));
     await p.goto(url + hash);
     await p.waitForFunction(() => window.__bldReady !== undefined, null, { timeout: 90000 });
@@ -62,12 +63,24 @@ const path = require('path');
   await p.click('#reset'); await p.waitForTimeout(1500); v1 = await vs(p);
   ok('Reset returns to the opening view', Math.abs(v1.zoom - 10.95) < 0.01 && Math.abs(v1.pitch - 55) < 0.1 && Math.abs(v1.bearing + 20) < 0.1, JSON.stringify(v1));
 
+  // map clicks
+  await p.mouse.click(cx, cy + 60); await p.waitForTimeout(900); s = await st(p);
+  ok('left click on the terrain selects a cell', !!s.cell && await p.evaluate(() => document.body.classList.contains('inspecting')), s.cell);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+  await p.mouse.click(cx, cy + 60, { button: 'right' }); await p.waitForTimeout(600); s = await st(p);
+  ok('right click selects nothing', s.cell === null && await p.evaluate(() => !document.body.classList.contains('inspecting')));
+  await p.click('#reset'); await p.waitForTimeout(1300);
+
   // render loop
   const idle = async () => { await p.waitForTimeout(700); const a = (await st(p)).drawn; await p.waitForTimeout(2000); const z = await st(p); return { frames: z.drawn - a, running: z.running }; };
   let r = await idle(); ok('playing: frames are drawn', r.running && r.frames > 20, `${r.frames} frames / 2 s`);
   await p.click('#play'); r = await idle(); ok('paused: loop stopped, nothing drawn', !r.running && r.frames === 0, `${r.frames} frames / 2 s`);
   await p.click('#play'); r = await idle(); ok('play again: loop back', r.running && r.frames > 20, `${r.frames} frames / 2 s`);
   await p.click('#ovl input[data-o="flow"]'); r = await idle(); ok('water overlay off: loop stopped', !r.running && r.frames === 0, `${r.frames} frames / 2 s`);
+  await p.mouse.click(cx, cy + 60); await p.waitForTimeout(400); await p.evaluate(() => { window.__fly.a = null; });
+  await p.keyboard.press('Escape'); await p.evaluate(() => { window.__fly.on = false; }); await p.mouse.click(cx, cy + 60); await p.waitForTimeout(400);
+  r = await idle(); ok('water overlay off with a selected path: loop stopped', !r.running && r.frames === 0 && !!(await st(p)).cell, `${r.frames} frames / 2 s`);
+  await p.keyboard.press('Escape'); await p.evaluate(() => { window.__fly.on = true; });
   await p.click('#ovl input[data-o="flow"]');
   await p.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
   s = await st(p); ok('tab hidden: loop stopped', !s.running);
@@ -87,6 +100,7 @@ const path = require('path');
   ok('Save 4K with a null blob: toast "Export failed"', (await text(p, '#toast')) === 'Export failed', await text(p, '#toast'));
   ok('Save 4K with a null blob: resolution restored', (await cw())[0] === w0, `${(await cw())[0]} vs ${w0}`);
   await p.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__tb; });
+  p.errs = p.errs.filter(e => !/^save 4k Error: the browser returned no image/.test(e));   // the warning this test provoked
 
   // legend filter + analytics
   await p.click('#view button[data-v="hex"]'); await p.waitForTimeout(600);
@@ -96,6 +110,9 @@ const path = require('path');
   ok('87 unknown cells kept', unk === 87, unk);
   ok('unknown drawn in the neutral grey', await p.evaluate(() => getComputedStyle(document.querySelector('#legend [data-rc="unknown"] i')).backgroundColor === 'rgb(58, 63, 70)'));
   s = await st(p); ok('85 % opacity: cells lie over the ground', s.under);
+  await p.mouse.click(cx, cy + 60); await p.waitForTimeout(900); s = await st(p);
+  ok('left click on the cell film selects a cell', !!s.cell, s.cell);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(300);
   await shot(p, 'r_02_hex_85');
   await p.click('#legend [data-rc="elevated"]'); s = await st(p);
   const nEl = cats.find(c => c[0] === 'elevated')[1];
@@ -173,6 +190,21 @@ const path = require('path');
   const h = await p.evaluate(() => location.hash);
   ok('state written to the hash', /view=hex/.test(h) && /ind=bluespot_max_m/.test(h) && /dim=3d/.test(h), h);
 
+  // served build only: the photo sharpens after a zoom even with the loop stopped
+  if (await p.evaluate(() => !!window.__lod())) {
+    const sharp = async name => {
+      await p.mouse.move(cx, cy); for (let i = 0; i < 14; i++) { await p.mouse.wheel(0, -300); await p.waitForTimeout(90); }
+      await p.waitForTimeout(3500);
+      const l = await p.evaluate(() => window.__lod()); ok(name, l[l.length - 1] > 0, l.join('/'));
+    };
+    if ((await text(p, '#play')) === 'Pause') await p.click('#play');
+    await sharp('served: full-size photo chunks under the cell film, loop stopped'); await shot(p, 'r_15_film_zoom');
+    await p.click('#reset'); await p.waitForTimeout(1300);
+    await p.click('#view button[data-v="terrain"]'); await p.waitForTimeout(400);
+    await sharp('served: full-size photo chunks on the terrain, loop stopped'); await shot(p, 'r_16_terrain_zoom');
+    await p.click('#reset'); await p.waitForTimeout(1300); await p.click('#view button[data-v="hex"]'); await p.click('#play');
+  }
+
   // resize down to a phone and back
   await p.setViewportSize({ width: 375, height: 800 }); await p.waitForTimeout(900); s = await st(p);
   const fits = () => p.evaluate(() => ['#tools', '#legend'].every(q => { const r = document.querySelector(q).getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth + 1; }) &&
@@ -192,17 +224,20 @@ const path = require('path');
   ok('shared link: no console errors', p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
   await shot(p, 'r_09_hash_restore');
   await p.context().close();
+  p = await open(`#view=hex&ind=lst_mean_c&cell=${someId}`, { width: 375, height: 812, dpr: 2 });
+  s = await st(p); ok('shared link on a phone: restored, no console errors', s.narrow && s.cell === someId && s.ind === 'lst_mean_c' && p.errs.length === 0, p.errs.slice(0, 2).join(' | '));
+  await p.context().close();
   p = await open('#ind=nonsense&dim=7d&cell=zzz');
   s = await st(p); ok('invalid hash values are ignored', s.ind === 'risk_class' && s.dim === '3d' && s.cell === null && p.errs.length === 0);
   await p.context().close();
 
   // ---------------------------------------------------------------- failures
-  p = await open('#failbld');
+  p = await open('#failbld', { expectWarn: true });
   ok('buildings failure: badge, not a count', (await text(p, '#bldst')) === 'failed to load' && /^0 rendered/.test(await text(p, '#bldnote')), await text(p, '#bldnote'));
   ok('buildings failure: rest of the page works, no console errors', !(await st(p)).gldead && p.errs.length === 0, p.errs.join(' | '));
   await p.context().close();
 
-  p = await open('', { init: () => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; } });
+  p = await open('', { expectWarn: true, init: () => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; } });
   ok('no WebGL: fallback overlay', await p.evaluate(() => document.querySelector('#glerr').classList.contains('show')) && (await st(p)).gldead);
   await p.click('#view button[data-v="hex"]'); await p.click('#ana'); await p.click('#dim button[data-v="2d"]'); await p.keyboard.press('r');
   await p.click('#snap'); await p.waitForTimeout(400);
@@ -211,12 +246,13 @@ const path = require('path');
   await shot(p, 'r_10_no_webgl');
   await p.context().close();
 
-  p = await open();
+  p = await open('', { expectWarn: true });
   await p.evaluate(() => { const gl = window.__deck.getCanvas().getContext('webgl2'); gl.getExtension('WEBGL_lose_context').loseContext(); });
   await p.waitForTimeout(1200);
   ok('context lost: overlay shown, loop stopped', await p.evaluate(() => document.querySelector('#glerr').classList.contains('show')) && !(await st(p)).running);
   await p.click('#view button[data-v="hex"]'); await p.waitForTimeout(300);
-  ok('context lost: page alive, no console errors', (await st(p)).view === 'hex' && p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
+  await p.keyboard.press('r'); await p.keyboard.press('2'); await p.click('#snap'); await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(600);
+  ok('context lost: page alive, keys and buttons harmless, no console errors', (await st(p)).view === 'hex' && (await st(p)).dim === '2d' && p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
   await p.context().close();
 
   // ---------------------------------------------------------------- phone
