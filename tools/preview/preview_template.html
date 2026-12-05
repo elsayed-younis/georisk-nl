@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#121a17">
+<title>GeoRisk-NL Flow Preview</title>
+<style>
+  :root {
+    --bg0:#0d1311; --bg1:#16201c; --panel:rgba(20,29,25,.90); --line:rgba(150,180,160,.16);
+    --text:#e8efe9; --muted:#93a69b; --dim:#6b7d73; --accent:#bfe9ff; --water:#7cc8ff; --chip:rgba(255,255,255,.04);
+    --sat:env(safe-area-inset-top,0px); --sar:env(safe-area-inset-right,0px);
+    --sab:env(safe-area-inset-bottom,0px); --sal:env(safe-area-inset-left,0px);
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; color:var(--text); overflow:hidden; -webkit-text-size-adjust:100%;
+    background:radial-gradient(120% 90% at 60% 40%, #1d2a25 0%, var(--bg1) 45%, var(--bg0) 100%);
+    font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  #map { position:absolute; inset:0; touch-action:none; }
+  .panel { position:absolute; background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); box-shadow:0 10px 30px rgba(0,0,0,.35); }
+  .kicker { font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:var(--dim); }
+  #side { left:calc(16px + var(--sal)); top:calc(16px + var(--sat)); width:300px; padding:16px 18px; }
+  #side h1 { margin:6px 0 6px; font-size:26px; line-height:1.12; font-weight:500; letter-spacing:-.01em; }
+  #side .sub { color:var(--muted); font-size:12.5px; }
+  #side .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 14px; margin:14px 0 10px;
+    padding:12px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+  #side .num { font-size:20px; font-variant-numeric:tabular-nums; }
+  #side .lbl { font-size:11px; color:var(--dim); }
+  #side .note { font-size:11.5px; color:var(--muted); }
+  #controls { right:calc(16px + var(--sar)); top:calc(16px + var(--sat)); padding:8px; display:flex; flex-direction:column; gap:8px; width:228px; }
+  .seg { display:flex; background:var(--chip); border:1px solid var(--line); border-radius:10px; padding:3px; gap:2px; }
+  .seg button { flex:1; border:0; background:transparent; color:var(--muted); padding:7px 8px; border-radius:7px;
+    font:inherit; font-size:12.5px; cursor:pointer; white-space:nowrap; min-height:32px; }
+  .seg button.on { background:rgba(191,233,255,.14); color:var(--text); box-shadow:inset 0 0 0 1px rgba(191,233,255,.25); }
+  label.ex { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:12px; padding:2px 6px 4px; white-space:nowrap; }
+  label.ex b { color:var(--text); font-weight:500; min-width:30px; font-variant-numeric:tabular-nums; }
+  label.ex input { flex:1; min-width:0; width:100%; accent-color:var(--accent); min-height:28px; }
+  #legend { right:calc(16px + var(--sar)); bottom:calc(16px + var(--sab)); width:228px; padding:12px 14px; font-size:11.5px; }
+  #legend .bar { height:8px; border-radius:4px; margin:8px 0 3px; }
+  #legend .row { display:flex; justify-content:space-between; color:var(--dim); font-variant-numeric:tabular-nums; }
+  #legend .flow { display:flex; align-items:center; gap:8px; margin-top:10px; color:var(--muted); }
+  #legend .flow span { display:inline-flex; gap:3px; align-items:center; }
+  #legend .flow i { display:inline-block; width:16px; border-radius:2px; background:var(--water); box-shadow:0 0 6px rgba(124,200,255,.8); }
+  #hint { left:50%; transform:translateX(-50%); bottom:calc(16px + var(--sab)); padding:7px 12px; font-size:11.5px; color:var(--muted); white-space:nowrap; }
+  #tip { position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:10px;
+    padding:8px 10px; font-size:11.5px; display:none; white-space:nowrap; z-index:5; }
+  #tip b { font-weight:600; }
+  @media (max-width: 720px) {
+    #side { left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat)); width:auto; padding:11px 13px; }
+    #side h1 { font-size:19px; margin:3px 0 2px; }
+    #side .sub, #side .note { display:none; }
+    #side .grid { grid-template-columns:repeat(4,1fr); gap:4px 8px; margin:8px 0 0; padding:8px 0 0; border-bottom:0; }
+    #side .num { font-size:15px; } #side .lbl { font-size:10px; }
+    #controls { top:auto; bottom:calc(10px + var(--sab)); left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); width:auto;
+      display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; }
+    .seg button { padding:6px 4px; }
+    #controls label.ex { grid-column:1 / -1; order:-1; }
+    .seg button { min-height:38px; font-size:13px; }
+    #legend { right:calc(10px + var(--sar)); bottom:calc(122px + var(--sab)); width:168px; padding:8px 10px; font-size:10px; }
+    #legend .flow { margin-top:6px; }
+    #legend .flow span { display:none; }
+    #hint { display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="side" class="panel">
+  <div class="kicker">GeoRisk-NL · Terrain &amp; water flow</div>
+  <h1>Where the water goes</h1>
+  <div class="sub" id="sub"></div>
+  <div class="grid" id="stats"></div>
+  <div class="note">Screening only: gravity flow on the AHN terrain with waterways burned in. Pumps, weirs, culverts and sewers are not modelled; polders are managed water.</div>
+</div>
+<div id="controls" class="panel">
+  <div class="seg" id="mode"><button data-v="terrain" class="on">Terrain</button><button data-v="hex">H3</button></div>
+  <div class="seg" id="dim"><button data-v="3d" class="on">3D</button><button data-v="2d">2D</button></div>
+  <label class="ex">Height × <b id="exv">20</b><input id="ex" type="range" min="1" max="40" value="20" aria-label="Vertical exaggeration"></label>
+  <div class="seg" id="anim"><button data-v="on" class="on">Flow ▶</button><button data-v="off">Pause</button></div>
+</div>
+<div id="legend" class="panel">
+  <div class="kicker">Elevation · m NAP</div>
+  <div class="bar" id="bar"></div>
+  <div class="row"><span id="zlo"></span><span id="zmid"></span><span id="zhi"></span></div>
+  <div class="flow"><span><i style="height:1px"></i><i style="height:2px"></i><i style="height:4px"></i></span> Water flow · width = stream order</div>
+</div>
+<div id="hint" class="panel">Drag to orbit · scroll to zoom · right-drag to pan · tap a line or hex</div>
+<div id="tip"></div>
+<script>/*__DECK__*/</script>
+<script>
+const D = /*__DATA__*/null;
+const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, LightingEffect, AmbientLight,
+       DirectionalLight, LinearInterpolator} = deck;
+const [W, S, E, N] = D.bounds;
+const state = {mode: 'terrain', dim: '3d', ex: 20, run: true, t: 0};
+const fmt = (x, d = 0) => Number(x).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
+
+// ---- panels -------------------------------------------------------------------------------------------------------
+document.getElementById('sub').textContent = `${D.title} · AHN DTM 5 m · H3 res 9 · M3 dev preview (not the M5 app)`;
+document.getElementById('stats').innerHTML = [
+  [fmt(D.qa.km), 'km of streams'], [fmt(D.qa.segments), 'reaches'], [D.qa.maxOrder, 'max Strahler'],
+  [fmt(D.qa.outlets), 'outlets'],
+].map(([n, l]) => `<div><div class="num">${n}</div><div class="lbl">${l}</div></div>`).join('');
+const pal = D.palette;
+document.getElementById('bar').style.background =
+  `linear-gradient(90deg,${pal.map(([s, c]) => `rgb(${c}) ${Math.round(Math.pow(s, 1 / 0.55) * 100)}%`).join(',')})`;
+document.getElementById('zlo').textContent = fmt(D.zmin, 0);
+document.getElementById('zmid').textContent = fmt((D.zmin + D.zmax) / 2, 0);
+document.getElementById('zhi').textContent = fmt(D.zmax, 0);
+
+// ---- helpers ------------------------------------------------------------------------------------------------------
+const ex = () => state.dim === '2d' ? 0.02 : state.ex;
+const colorFor = z => {
+  if (z === null) return [50, 58, 54];
+  const t = Math.pow(Math.min(1, Math.max(0, (z - D.zmin) / (D.zmax - D.zmin))), 0.55);
+  for (let i = 1; i < pal.length; i++) if (t <= pal[i][0]) {
+    const [a, ca] = pal[i - 1], [b, cb] = pal[i], f = (t - a) / (b - a);
+    return ca.map((c, k) => Math.round(c + (cb[k] - c) * f));
+  }
+  return pal[pal.length - 1][1];
+};
+const WIDTH = [0, 0.7, 1.1, 1.8, 2.8, 3.8, 4.8];
+const width = o => WIDTH[Math.min(o, WIDTH.length - 1)];
+const lift = () => 1.2 * ex() + 1.5;
+const pathZ = p => { const e = ex(), l = lift(); return p.map(([x, y, z]) => [x, y, z * e + l]); };
+const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false};   // SRC_ALPHA, ONE: glow adds light
+const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
+const LON0 = (W + E) / 2, LAT0 = (S + N) / 2;
+const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
+const BASE = D.zmin - 4;
+
+// ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
+const MESH = (() => {
+  const g = new Float32Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer);
+  const [gw, gh] = [D.gw, D.gh], [w0, s0, e0, n0] = D.gbounds;
+  const nTop = gw * gh, ring = [];
+  for (let c = 0; c < gw; c++) ring.push([0, c]);
+  for (let r = 1; r < gh; r++) ring.push([r, gw - 1]);
+  for (let c = gw - 2; c >= 0; c--) ring.push([gh - 1, c]);
+  for (let r = gh - 2; r > 0; r--) ring.push([r, 0]);
+  const nWall = ring.length * 2;
+  const pos = new Float32Array((nTop + nWall) * 3), uv = new Float32Array((nTop + nWall) * 2), nor = new Float32Array((nTop + nWall) * 3);
+  const dx = (e0 - w0) / (gw - 1) * MX, dy = (n0 - s0) / (gh - 1) * MY;
+  const vWall = (D.texRows + 1) / (D.texRows + 2);
+  const lonAt = c => w0 + (e0 - w0) * c / (gw - 1), latAt = r => n0 - (n0 - s0) * r / (gh - 1);
+  for (let r = 0; r < gh; r++) for (let c = 0; c < gw; c++) {
+    const i = r * gw + c, lon = lonAt(c), lat = latAt(r);
+    pos.set([(lon - LON0) * MX, (lat - LAT0) * MY, g[i]], i * 3);
+    uv.set([(lon - W) / (E - W), (N - lat) / (N - S) * D.texRows / (D.texRows + 2)], i * 2);
+    const zl = g[r * gw + Math.max(c - 1, 0)], zr = g[r * gw + Math.min(c + 1, gw - 1)];
+    const zu = g[Math.max(r - 1, 0) * gw + c], zd = g[Math.min(r + 1, gh - 1) * gw + c];
+    const nx = -(zr - zl) / (2 * dx), ny = (zu - zd) / (2 * dy), l = Math.hypot(nx, ny, 1);
+    nor.set([nx / l, ny / l, 1 / l], i * 3);
+  }
+  ring.forEach(([r, c], j) => {
+    const x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY, z = g[r * gw + c];
+    const nx = c === 0 ? -1 : c === gw - 1 ? 1 : 0, ny = r === 0 ? 1 : r === gh - 1 ? -1 : 0, l = Math.hypot(nx, ny) || 1;
+    for (const [k, zz] of [[0, z], [1, BASE]]) {
+      const i = nTop + j * 2 + k;
+      pos.set([x, y, zz], i * 3); uv.set([0.5, vWall], i * 2); nor.set([nx / l, ny / l, 0], i * 3);
+    }
+  });
+  const idx = new Uint32Array((gw - 1) * (gh - 1) * 6 + ring.length * 6); let k = 0;
+  for (let r = 0; r < gh - 1; r++) for (let c = 0; c < gw - 1; c++) {
+    const a = r * gw + c, b = a + 1, d = a + gw, e2 = d + 1;
+    idx.set([a, d, b, b, d, e2], k); k += 6;
+  }
+  for (let j = 0; j < ring.length; j++) {
+    const a = nTop + j * 2, b = nTop + ((j + 1) % ring.length) * 2;
+    idx.set([a, a + 1, b, b, a + 1, b + 1], k); k += 6;
+  }
+  return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
+          indices: {value: idx, size: 1}};
+})();
+const TERRAIN = [{p: [LON0, LAT0, 0]}];
+
+// ---- layers -------------------------------------------------------------------------------------------------------
+function waterLayers(id, data, getPath, timeScale, hmax) {
+  const e = ex(), L = [];
+  L.push(new PathLayer({id: id + '-glow', data, getPath, getColor: [80, 175, 255, 22], getWidth: d => width(d.o) * 3 + 2,
+    widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: {getPath: [e, state.dim]}}));
+  L.push(new PathLayer({id: id + '-core', data, getPath, getColor: [165, 220, 255, 150], getWidth: d => width(d.o),
+    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams',
+    parameters: ADD, updateTriggers: {getPath: [e, state.dim]}}));
+  const span = timeScale === 1 ? D.dmax : hmax, gap = timeScale === 1 ? GAP : Math.max(3, hmax / 8);
+  const n = Math.ceil(span / gap) + 1, now = state.t * (timeScale === 1 ? 1 : 1 / 260);
+  for (let k = 0; k < n; k++) L.push(new TripsLayer({
+    id: `${id}-drops-${k}`, data, getPath, getTimestamps: d => d.t, getColor: [225, 245, 255, 200],
+    getWidth: d => width(d.o) + 0.9, widthUnits: 'pixels', capRounded: true, jointRounded: true,
+    trailLength: timeScale === 1 ? TRAIL : 0.85, fadeTrail: true, currentTime: (now + k * gap) % (n * gap),
+    parameters: ADD, updateTriggers: {getPath: [e, state.dim]}
+  }));
+  return L;
+}
+
+function layers() {
+  const e = ex(), L = [];
+  if (state.mode === 'terrain') {
+    L.push(new SimpleMeshLayer({
+      id: 'terrain', data: TERRAIN, mesh: MESH, texture: D.tex, getPosition: d => d.p, getScale: [1, 1, e],
+      getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
+      textureParameters: {[10241]: 9729, [10240]: 9729}, updateTriggers: {getScale: e}
+    }));
+    L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
+  } else {
+    const top = z => state.dim === '3d' ? ((z ?? D.zmin) - D.zmin + 0.5) * e : 0;
+    L.push(new SolidPolygonLayer({
+      id: 'hex', data: D.hexes, getPolygon: d => d.poly, extruded: state.dim === '3d',
+      getElevation: d => top(d.z), getFillColor: d => colorFor(d.z), getLineColor: [0, 0, 0, 0],
+      material: {ambient: 0.55, diffuse: 0.6, shininess: 10}, pickable: true,
+      updateTriggers: {getElevation: [e, state.dim]}
+    }));
+    L.push(...waterLayers('hexflow', D.links, d => d.p.map(([x, y, z]) => [x, y, top(z) + 3]), 0, D.hmax));
+    L.push(new PathLayer({id: 'outline', data: D.outline, getPath: d => d.concat([d[0]]).map(([x, y]) => [x, y, 1]),
+      getColor: [220, 235, 225, 50], getWidth: 1, widthUnits: 'pixels'}));
+  }
+  return L;
+}
+
+// ---- view ---------------------------------------------------------------------------------------------------------
+const narrow = window.innerWidth < 720;
+const V3 = {pitch: 55, bearing: -20, latOff: narrow ? 0.022 : 0.03};
+let VS = {longitude: LON0 + (narrow ? 0 : -0.01), latitude: LAT0 - V3.latOff, zoom: narrow ? 9.75 : 11.1,
+          pitch: V3.pitch, bearing: V3.bearing, maxPitch: 80, minZoom: 8, maxZoom: 16};
+const lighting = new LightingEffect({
+  ambient: new AmbientLight({color: [255, 255, 255], intensity: 1.0}),
+  sun: new DirectionalLight({color: [255, 244, 228], intensity: 1.3, direction: [-1, 2, -2.2]})
+});
+const tip = document.getElementById('tip');
+const dk = new Deck({
+  parent: document.getElementById('map'), viewState: VS, controller: {touchRotate: true, inertia: true},
+  effects: [lighting], useDevicePixels: Math.min(window.devicePixelRatio || 1, 2),
+  onViewStateChange: ({viewState}) => { VS = viewState; dk.setProps({viewState: VS}); },
+  layers: layers(),
+  getTooltip: null,
+  onHover: ({object, layer, x, y}) => {
+    if (!object) { tip.style.display = 'none'; return; }
+    tip.innerHTML = layer.id === 'hex'
+      ? `<b>${object.id}</b><br>dem_mean_m ${object.z ?? 'NULL'} · dem_min_m ${object.zmin ?? 'NULL'}<br>` +
+        `valid_pixel_frac_dem ${object.v}<br>downstream_h3_id ${object.ds ?? 'NULL (local sink)'}`
+      : `<b>Reach ${object.id}</b> · Strahler ${object.o}<br>upstream area ${object.a} km²`;
+    const r = dk.getCanvas().getBoundingClientRect();
+    Object.assign(tip.style, {display: 'block', left: Math.min(x + 12, r.width - 230) + 'px', top: (y + 12) + 'px'});
+  }
+});
+window.__deck = dk;
+
+function seg(id, key, after) {
+  const el = document.getElementById(id);
+  el.addEventListener('click', ev => {
+    const b = ev.target.closest('button'); if (!b) return;
+    el.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    state[key] = b.dataset.v; if (after) after(); dk.setProps({layers: layers()});
+  });
+}
+seg('mode', 'mode');
+seg('dim', 'dim', () => {
+  const is3d = state.dim === '3d';
+  VS = {...VS, pitch: is3d ? V3.pitch : 0, bearing: is3d ? V3.bearing : 0, latitude: LAT0 - (is3d ? V3.latOff : 0),
+        longitude: LON0, zoom: is3d ? (narrow ? 9.75 : 11.1) : (narrow ? 9.3 : 10.6), transitionDuration: 700,
+        transitionInterpolator: new LinearInterpolator(['pitch', 'bearing', 'latitude', 'longitude', 'zoom'])};
+  dk.setProps({viewState: VS});
+});
+seg('anim', 'run', () => { state.run = state.run === 'on'; });
+const exEl = document.getElementById('ex');
+exEl.addEventListener('input', () => {
+  state.ex = +exEl.value; document.getElementById('exv').textContent = exEl.value; dk.setProps({layers: layers()});
+});
+
+let last = performance.now();
+function tick(now) {
+  if (state.run) { state.t = (state.t + (now - last) * 0.9) % 1e9; dk.setProps({layers: layers()}); }
+  last = now; requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+// Dev-only: screenshot the preview with Playwright and report console errors, network requests and frame rate.
+// usage: node tools/preview/shot.js <preview.html> <out.png> <width> <height> [dpr] [mobile] [click selectors, comma separated]
+const { chromium } = require('playwright');
+(async () => {
+  const [,, file, out, w, h, dpr = '1', mobile = '0', clicks = ''] = process.argv;
+  const isMobile = mobile === '1';
+  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=metal', '--ignore-gpu-blocklist'] });
+  const ctx = await b.newContext({ viewport: { width: +w, height: +h }, deviceScaleFactor: +dpr, isMobile, hasTouch: isMobile });
+  const p = await ctx.newPage();
+  const errs = [], net = [];
+  p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
+  p.on('pageerror', e => errs.push(String(e).slice(0, 300)));
+  p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()); });
+  await p.goto('file://' + file);
+  await p.waitForTimeout(6000);
+  for (const c of clicks.split(',').filter(Boolean)) { await p.click(c); await p.waitForTimeout(2500); }
+  const fps = await p.evaluate(() => new Promise(res => {
+    let n = 0; const t0 = performance.now();
+    const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); };
+    requestAnimationFrame(f);
+  }));
+  await p.screenshot({ path: out });
+  console.log(JSON.stringify({ out, fps, errors: errs.slice(0, 5), network_requests: net.length, net: net.slice(0, 5) }));
+  await b.close();
+})();

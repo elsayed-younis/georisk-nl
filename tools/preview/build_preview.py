@@ -1,0 +1,248 @@
+"""Dev-only: build one offline HTML file (deck.gl inlined) that previews M3 terrain + water flow paths.
+
+Reads the outputs of src.m3_fusion.run_terrain_flow (flow_paths.parquet, terrain_columns.parquet,
+qa_report.json), the DTM it ran on and the waterbodies it burned. Writes a single self-contained HTML file:
+no network requests, so it opens from disk or from any static server.
+
+    python tools/preview/build_preview.py --dtm <dtm.tif> --run-dir <run_terrain_flow --out> \
+        --waterbodies <waterbodies.parquet> --deck <deck.gl 8.9.36 dist.min.js> --out preview.html
+
+Not a product: M5 builds the real app (docs/m3_m5_handoff.md).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import io
+import itertools
+import json
+import sys
+from pathlib import Path
+
+import geopandas as gpd
+import h3
+import numpy as np
+import pandas as pd
+import pyproj
+import rasterio
+from PIL import Image
+from rasterio import features
+from rasterio.warp import Resampling, calculate_default_transform, reproject
+from scipy.ndimage import gaussian_filter
+from shapely.geometry import LineString
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from src.m3_fusion.hydro import fill_holes
+
+TEX_DEG = 0.00012        # texture pixel (~8 m E-W, ~13 m N-S at 52 N)
+MESH_MAX = 420           # mesh grid cells along the long side
+PALETTE = [              # low -> high: deep olive, moss, sage, khaki, sand
+    (0.00, (38, 66, 46)), (0.22, (72, 104, 62)), (0.45, (122, 140, 84)),
+    (0.70, (176, 168, 112)), (0.88, (208, 192, 146)), (1.00, (236, 226, 200)),
+]
+
+
+def args():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--dtm", required=True)
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--waterbodies")
+    ap.add_argument("--deck", required=True, help="deck.gl 8.9.36 dist.min.js (npm pack deck.gl@8.9.36)")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--title", default="Utrecht golden tile")
+    return ap.parse_args()
+
+
+def png_b64(a):
+    buf = io.BytesIO()
+    Image.fromarray(a).save(buf, "PNG", optimize=True)
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def hillshade(z, cell_x, cell_y, az=315, alt=38, ex=8.0):
+    gy, gx = np.gradient(z * ex, cell_y, cell_x)
+    slope = np.pi / 2 - np.arctan(np.hypot(gx, gy))
+    aspect = np.arctan2(-gx, gy)
+    a, al = np.radians(az), np.radians(alt)
+    return np.clip(np.sin(al) * np.sin(slope) + np.cos(al) * np.cos(slope) * np.cos(a - aspect), 0, 1)
+
+
+def tint(t):
+    stops = np.array([s for s, _ in PALETTE])
+    cols = np.array([c for _, c in PALETTE], float)
+    return np.stack([np.interp(t, stops, cols[:, i]) for i in range(3)], -1)
+
+
+def chaikin(xy, rounds=3):
+    """Corner cutting; keeps the first and last vertex."""
+    for _ in range(rounds):
+        if len(xy) < 3:
+            return xy
+        q = 0.75 * xy[:-1] + 0.25 * xy[1:]
+        r = 0.25 * xy[:-1] + 0.75 * xy[1:]
+        xy = np.vstack([xy[:1], np.column_stack([q, r]).reshape(-1, 2)[1:-1], xy[-1:]])
+    return xy
+
+
+def main():
+    a = args()
+    run = Path(a.run_dir)
+
+    # ---- terrain: hole-filled DTM -> EPSG:4326 texture grid ----------------------------------------------------
+    with rasterio.open(a.dtm) as src:
+        dem = fill_holes(src.read(1).astype("float32"))
+        dem[dem == -9999] = np.nan
+        tr, crs, w, h, b = src.transform, src.crs, src.width, src.height, src.bounds
+    dst_tr, dw, dh = calculate_default_transform(crs, "EPSG:4326", w, h, *b, resolution=TEX_DEG)
+    d4 = np.full((dh, dw), np.nan, dtype="float32")
+    reproject(dem, d4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
+              resampling=Resampling.average, src_nodata=np.nan, dst_nodata=np.nan)
+    inside = np.isfinite(d4)
+    west, north = dst_tr.c, dst_tr.f
+    east, south = west + dw * dst_tr.a, north + dh * dst_tr.e
+    zlo, zhi = (float(np.nanpercentile(d4, q)) for q in (0.5, 99.9))
+    d4 = np.where(inside, np.clip(d4, zlo - 2, zhi + 5), zlo)
+    lat0 = (north + south) / 2
+    mx, my = 111320 * np.cos(np.radians(lat0)), 110574.0
+
+    t = np.clip((d4 - zlo) / (zhi - zlo), 0, 1) ** 0.55
+    # light smoothing for the shading only: the 5 m DTM carries row/column survey stripes that the hillshade amplifies
+    hs = hillshade(gaussian_filter(d4, 1.2), dst_tr.a * mx, -dst_tr.e * my, ex=6.0)[..., None]
+    tex = tint(t) * (0.42 + 0.78 * hs)
+    if a.waterbodies:
+        wb = gpd.read_parquet(a.waterbodies).to_crs(4326)
+        wm = features.rasterize(((g, 1) for g in wb.geometry if g is not None), out_shape=d4.shape,
+                                transform=dst_tr, fill=0).astype(bool)
+        tex[wm] = tex[wm] * 0.35 + np.array([46, 92, 110]) * 0.65
+    tex = np.clip(tex, 0, 255).astype("uint8")
+    # one extra row at the bottom: the colour of the block's side walls (uv v = 1)
+    tex = np.vstack([tex, np.tile(np.array([[[24, 33, 29]]], "uint8"), (2, dw, 1))])
+
+    step = max(1, int(np.ceil(max(dh, dw) / MESH_MAX)))
+    grid = d4[::step, ::step].astype("float32")
+    gh, gw = grid.shape
+    g_e, g_s = west + (gw - 1) * step * dst_tr.a, north + (gh - 1) * step * dst_tr.e
+
+    def z_mesh(lon, lat):
+        """Bilinear height from the mesh grid itself, so lines sit on the drawn surface, not under it."""
+        fx = np.clip((np.asarray(lon) - west) / (g_e - west) * (gw - 1), 0, gw - 1.001)
+        fy = np.clip((north - np.asarray(lat)) / (north - g_s) * (gh - 1), 0, gh - 1.001)
+        c0, r0 = fx.astype(int), fy.astype(int)
+        u, v = fx - c0, fy - r0
+        return ((grid[r0, c0] * (1 - u) + grid[r0, c0 + 1] * u) * (1 - v)
+                + (grid[r0 + 1, c0] * (1 - u) + grid[r0 + 1, c0 + 1] * u) * v)
+
+    # ---- flow paths: drop time = distance still to go to the outlet -----------------------------------------------
+    fp = gpd.read_parquet(run / "flow_paths.parquet")
+    down = dict(zip(fp.segment_id, fp.downstream_segment_id))
+    length = dict(zip(fp.segment_id, fp.length_m))
+    below: dict = {}
+
+    def dist_below(s):
+        if s not in below:
+            d = down[s]
+            below[s] = 0.0 if pd.isna(d) else length[int(d)] + dist_below(int(d))
+        return below[s]
+
+    to4326 = pyproj.Transformer.from_crs(28992, 4326, always_xy=True)
+    paths, dmax = [], 0.0
+    for row in fp.itertuples():
+        # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a vertex
+        # every <= 40 m so the line follows the relief
+        smooth = LineString(chaikin(np.asarray(row.geometry.coords), rounds=2)).simplify(1.5)
+        xy = np.asarray(smooth.segmentize(40.0).coords)
+        along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+        to_out = (along[-1] - along) + dist_below(row.segment_id)
+        dmax = max(dmax, float(to_out[0]))
+        lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+        paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
+                      "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
+                      "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id)})
+    for p in paths:
+        p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
+    paths.sort(key=lambda p: p["o"])                            # trunks drawn last, on top
+
+    # ---- H3 hexes ----------------------------------------------------------------------------------------------------
+    tc = pd.read_parquet(run / "terrain_columns.parquet")
+    hexes = []
+    for r in tc.itertuples():
+        ring = [[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(r.h3_id)]
+        hexes.append({"id": r.h3_id, "poly": ring,
+                      "z": None if pd.isna(r.dem_mean_m) else round(float(r.dem_mean_m), 2),
+                      "zmin": None if pd.isna(r.dem_min_m) else round(float(r.dem_min_m), 2),
+                      "ds": None if pd.isna(r.downstream_h3_id) else r.downstream_h3_id,
+                      "v": round(float(r.valid_pixel_frac_dem), 3)})
+    zmap = {x["id"]: x["z"] for x in hexes}
+
+    # Hex flow, display only: follow each D8 reach through the res-9 cells it crosses. The master_table contract
+    # (downstream_h3_id, lowest neighbour by dem_min_m) stays in the tooltip; on dead-flat polders it converges on
+    # hex-level sinks ("stars"), which the D8 network does not.
+    links: dict = {}
+    for row in fp.itertuples():
+        xy = np.asarray(row.geometry.segmentize(20.0).coords)
+        lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+        seq = []
+        for la, lo in zip(lat, lon):
+            c = h3.latlng_to_cell(la, lo, 9)
+            if not seq or seq[-1] != c:
+                if seq and h3.grid_distance(seq[-1], c) > 1:
+                    seq.extend(h3.grid_path_cells(seq[-1], c)[1:-1])
+                seq.append(c)
+        for c0, c1 in itertools.pairwise(seq):
+            if c0 in zmap and c1 in zmap:
+                key = (c0, c1)
+                links[key] = max(links.get(key, 0), int(row.strahler_order))
+    # timing: hops to the end of the hex network (downstream along links; ties to the higher order)
+    nxt: dict = {}
+    for (c0, c1), o in links.items():
+        if c0 not in nxt or o > links[(c0, nxt[c0])]:
+            nxt[c0] = c1
+    hops: dict = {}
+
+    def hops_left(c, seen=()):
+        if c in hops:
+            return hops[c]
+        if c not in nxt or c in seen:
+            hops[c] = 0
+            return 0
+        hops[c] = 1 + hops_left(nxt[c], seen + (c,))
+        return hops[c]
+
+    sys.setrecursionlimit(100000)
+    hmax = max((hops_left(c) for c in nxt), default=0)
+    hex_links = []
+    for (c0, c1), o in links.items():
+        if nxt.get(c0) != c1:
+            continue
+        (la, lo), (lb, lob) = h3.cell_to_latlng(c0), h3.cell_to_latlng(c1)
+        k = hops_left(c0)
+        hex_links.append({"p": [[round(lo, 6), round(la, 6), zmap[c0]], [round(lob, 6), round(lb, 6), zmap[c1]]],
+                          "t": [hmax - k, hmax - k + 1], "o": o})
+    hex_links.sort(key=lambda x: x["o"])
+
+    from src.common.tiles import golden_cells
+    outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
+
+    qa = json.loads((run / "qa_report.json").read_text())
+    tq, fq = qa["terrain"], qa["flow_paths"]
+    data = {
+        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": png_b64(tex),
+        "texRows": dh, "grid": base64.b64encode(grid.tobytes()).decode(), "gw": gw, "gh": gh,
+        "gbounds": [west, g_s, g_e, north], "paths": paths, "dmax": dmax, "hexes": hexes,
+        "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
+        "qa": {"cells": tq["rows"], "segments": fq["segments"], "outlets": fq["outlets"],
+               "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],
+               "maxOrder": fq["max_strahler"], "sinks": tq["downstream_sink_pct"],
+               "runs": json.loads((run / "product_flow_paths.json").read_text())["source_id"]},
+    }
+    tpl = (Path(__file__).parent / "preview_template.html").read_text(encoding="utf-8")
+    html = (tpl.replace("/*__DECK__*/", Path(a.deck).read_text(encoding="utf-8"))
+               .replace("/*__DATA__*/null", json.dumps(data, separators=(",", ":"))))
+    Path(a.out).write_text(html, encoding="utf-8")
+    print(f"written {a.out} {len(html) / 1e6:.2f} MB  paths {len(paths)}  hexes {len(hexes)}  "
+          f"hex links {len(hex_links)}  z {zlo:.1f}..{zhi:.1f}  mesh {gw}x{gh}")
+
+
+if __name__ == "__main__":
+    main()
