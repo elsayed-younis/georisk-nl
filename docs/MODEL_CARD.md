@@ -176,6 +176,10 @@ is taken directly from `valid_pixel_frac_*`, so whatever M3 decides flows throug
 .venv/bin/python src/m4_risk/publish_m4.py       # dry run; --upload publishes once (new run_id, never overwrites)
 .venv/bin/python -m pytest tests/test_m4_*.py
 
+# before M3 publishes a new master table: check M4 on the local build (not publishable, publish_m4.py refuses it)
+.venv/bin/python src/m4_risk/fetch_master.py --local && .venv/bin/python src/m4_risk/build_risk.py
+# M3 and M4 in one command: src/m3_fusion/run_pipeline.py (docs/m3_fusion.md)
+
 # prod (after M3 publishes the Randstad master table and its run_id is set in config/m4_inputs.yaml)
 RUN_MODE=prod .venv/bin/python src/m4_risk/fetch_master.py
 RUN_MODE=prod .venv/bin/python src/m4_risk/build_risk.py

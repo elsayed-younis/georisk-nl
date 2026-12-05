@@ -22,6 +22,20 @@ Owner: M3 · Contract: `docs/SCHEMA.md` §3 (v1.1) · Code: `src/m3_fusion/` · 
 .venv/bin/python src/m3_fusion/publish_m3.py          # dry run; --upload to publish to gold (sample)
 ```
 
+The whole M3 → M4 chain in one command (sample on a laptop, `RUN_MODE=prod` on the Azure VM):
+
+```bash
+pip install -r infrastructure/requirements-m3.txt
+.venv/bin/python src/m3_fusion/run_pipeline.py                                        # check stage, uploads nothing
+RUN_MODE=prod .venv/bin/python src/m3_fusion/run_pipeline.py --upload --confirm-prod  # check stage, then M3 and M4 to gold
+```
+
+The check stage builds the master table, plans the upload (dry run), then builds and checks M4 on that local table
+(`fetch_master.py --local`, marked `local:<sha>`, which `publish_m4.py` refuses). The upload stage starts only if
+both QA reports are PASS: the lake has no Delete, so M4 is checked before M3 goes up. After the M3 upload, M4 is
+rebuilt on the published run and published. `--only <steps>` runs part of it, `--dry-run` prints the commands.
+In prod `build_master.py` resumes from its tile cache, so a stopped run can be started again with the same command.
+
 `config/m3_inputs.yaml` pins the silver `run_id` of every input. `run_id: null` means the input is not published
 yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records `local:<sha256[:12]>`.
 

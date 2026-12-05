@@ -8,7 +8,7 @@
 No Delete permission and no overwrite: each product is uploaded ONCE per mode (data/m4[/prod]/work/run_ids.json).
 A corrected build goes up as a NEW run_id with --supersede (the old run_id is recorded in the manifest).
 Refuses: QA not PASS, qa_report run_mode != RUN_MODE, build older than config/scoring.yaml (model_version),
-prod without --confirm-prod.
+a build on a local master table (fetch_master.py --local), prod without --confirm-prod.
 """
 import argparse
 import json
@@ -42,6 +42,10 @@ def plan(out_dir, log, supersede, mode="sample"):
         raise SystemExit(f"QA status {qa.get('checks', {}).get('status')!r}: not publishable")
     if qa.get("run_mode", "sample") != mode:
         raise SystemExit(f"build is {qa.get('run_mode')!r} but RUN_MODE={mode}: rebuild in this mode")
+    src_run = str((meta.get("source_run_ids") or {}).get("master_table", ""))
+    if src_run.startswith("local:"):
+        raise SystemExit(f"built on a local master table ({src_run}, pre-publish check): fetch the published run "
+                         "with fetch_master.py and rebuild")
     if meta.get("model_version") != model_version():
         raise SystemExit("config/scoring.yaml changed since the build (model_version differs): rebuild first")
     prev = [e for e in log if e["requested"] == PRODUCT]

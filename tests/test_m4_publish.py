@@ -67,5 +67,6 @@ def test_bad_run_mode(monkeypatch):
 def test_prod_fetch_stops_while_run_id_null(monkeypatch):
     import fetch_master
     monkeypatch.setenv("RUN_MODE", "prod")
+    monkeypatch.setattr(sys, "argv", ["fetch_master.py"])
     with pytest.raises(SystemExit, match="run_id is null"):
         fetch_master.main()
