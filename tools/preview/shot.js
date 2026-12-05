@@ -1,6 +1,7 @@
 // Dev-only: screenshot the preview with Playwright and report console errors, network requests and frame rate.
 // usage: node tools/preview/shot.js <preview.html> <out.png> <width> <height> [dpr] [mobile] [clicks]
-// clicks: comma separated; a CSS selector clicks that element, '@x:y' clicks (or taps, if mobile) the map at x,y
+// clicks: '|' separated; a CSS selector clicks that element, '@x:y' clicks (or taps, if mobile) the map at x,y,
+// 'js:<code>' runs code in the page (e.g. js:__view({zoom:13}))
 const { chromium } = require('playwright');
 (async () => {
   const [,, file, out, w, h, dpr = '1', mobile = '0', clicks = ''] = process.argv;
@@ -14,8 +15,10 @@ const { chromium } = require('playwright');
   p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()); });
   await p.goto('file://' + file);
   await p.waitForTimeout(6000);
-  for (const c of clicks.split(',').filter(Boolean)) {
-    if (c.startsWith('@')) {
+  await p.waitForFunction(() => window.__bldReady !== undefined, null, { timeout: 30000 }).catch(() => {});
+  for (const c of clicks.split('|').filter(Boolean)) {
+    if (c.startsWith('js:')) { await p.evaluate(c.slice(3)); }
+    else if (c.startsWith('@')) {
       const [x, y] = c.slice(1).split(':').map(Number);
       if (isMobile) await p.touchscreen.tap(x, y); else await p.mouse.click(x, y);
     } else await p.click(c);

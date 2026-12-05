@@ -5,6 +5,7 @@ Builds one offline HTML file that shows the M3 terrain and water flow outputs to
 - **Terrain:** a lit 3D terrain block with a 4K (6 m) shaded texture, with public green and water tinted in, and the stream network drawn with width by Strahler order and animated drops.
 - **H3 cells:** coloured by any M4 indicator (all 19, plus the livability score, flood screening score and risk class) or by ground elevation. Cell height follows the terrain or the selected value.
 - **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
+- **Buildings:** 3D BAG footprints (≥ 30 m²) at their real height on the exaggerated ground (`--buildings`, desktop).
 - **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
 - **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.
 - **Also:** 3D / 2D views, a relief ×1–40 slider, and Save 4K (3840 px PNG). It works on a phone, where the panels become bottom sheets.
@@ -35,7 +36,8 @@ python tools/preview/build_preview.py \
   --deck data/m3/preview/npm/package/dist.min.js \
   --out data/m3/preview/m3_flow_preview.html \
   --livability <m4 run>/final_livability_table.parquet --livability-run-id <m4 run_id> \
-  --master-table <master_table.parquet> --services <services.parquet> --green <green_public.parquet>
+  --master-table <master_table.parquet> --services <services.parquet> --green <green_public.parquet> \
+  --buildings <buildings.parquet>
 ```
 
 Risk colours and thresholds come from the M4 `product.json` (`risk_class_colors`), not from this tool.

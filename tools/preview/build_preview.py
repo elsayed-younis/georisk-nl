@@ -37,10 +37,10 @@ from src.m3_fusion.hydro import fill_holes
 
 TEX_M = 6.0              # texture pixel, metres (square on the ground; the DTM is 5 m)
 TEX_MAX = 4096           # longest texture side: 4K, and the WebGL texture limit every phone supports
-MESH_MAX = 900           # mesh grid cells along the long side
-PALETTE = [              # low -> high: deep olive, moss, sage, khaki, sand
-    (0.00, (38, 66, 46)), (0.22, (72, 104, 62)), (0.45, (122, 140, 84)),
-    (0.70, (176, 168, 112)), (0.88, (208, 192, 146)), (1.00, (236, 226, 200)),
+MESH_MAX = 1400          # mesh grid cells along the long side (~17 m on the golden DTM; desktop target)
+PALETTE = [              # polders (0..0.8): deep olive -> moss -> sage -> khaki; ridge (0.8..1): heath -> sand
+    (0.00, (38, 66, 46)), (0.18, (72, 104, 62)), (0.36, (122, 140, 84)),
+    (0.58, (168, 162, 108)), (0.80, (196, 184, 138)), (0.90, (178, 154, 112)), (1.00, (222, 206, 172)),
 ]
 
 
@@ -56,6 +56,8 @@ def args():
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
     ap.add_argument("--services", help="M1 silver/vector/services (points: school, grocery, pharmacy, hospital, ...)")
+    ap.add_argument("--buildings", help="M1 silver/vector/buildings (3D BAG footprints + height_m): 3D buildings")
+    ap.add_argument("--min-building-m2", type=float, default=30.0, help="skip smaller footprints (sheds)")
     ap.add_argument("--green", help="M1 silver/vector/green_public (polygons), tinted into the terrain texture")
     return ap.parse_args()
 
@@ -108,6 +110,68 @@ def num(v, d=3):
     return None if pd.isna(v) else round(float(v), d)
 
 
+def encode_buildings(path: str, min_m2: float, bounds) -> dict:
+    """3D BAG footprints -> compact binary for one extruded mesh built in the browser.
+
+    Per part: vertices (exterior ring, then holes) as uint16 lon/lat over the tile bounds (~0.4 m), roof triangles
+    from a constrained Delaunay triangulation as uint8 local indices, exterior ring length, height in dm.
+    Everything is gzipped and base64'd; the page inflates it with DecompressionStream.
+    """
+    import gzip
+
+    import shapely
+
+    west, south, east, north = bounds
+    bd = gpd.read_parquet(path)
+    t = pyproj.Transformer.from_crs(4326, bd.crs, always_xy=True)
+    (x0, x1), (y0, y1) = t.transform([west, east], [south, north])
+    bd = bd.cx[min(x0, x1):max(x0, x1), min(y0, y1):max(y0, y1)]
+    bd = bd[(bd.area >= min_m2) & bd.height_m.notna() & (bd.height_m > 0)].explode(index_parts=False)
+    geoms = shapely.simplify(bd.geometry.values, 0.3)
+    keep = ~shapely.is_empty(geoms) & (shapely.get_type_id(geoms) == 3)
+    geoms, heights = geoms[keep], bd.height_m.values[keep]
+    tris = shapely.constrained_delaunay_triangles(geoms)
+    to4326 = pyproj.Transformer.from_crs(bd.crs, 4326, always_xy=True)
+    qx = lambda lon: np.clip(np.round((lon - west) / (east - west) * 65535), 0, 65535)
+    qy = lambda lat: np.clip(np.round((north - lat) / (north - south) * 65535), 0, 65535)
+    verts, tri_idx, starts, n_ext, n_tri, hdm = [], [], [], [], [], []
+    nv = 0
+    for g, tr_, hgt in zip(geoms, tris, heights):
+        rings = [np.asarray(g.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in g.interiors]
+        pts = np.vstack(rings)
+        if len(pts) > 255 or len(pts) < 3:
+            continue
+        lookup = {(round(x, 3), round(y, 3)): i for i, (x, y) in enumerate(pts)}
+        local = []
+        ok = True
+        for tri in shapely.get_parts(tr_):
+            c = np.asarray(tri.exterior.coords)[:3]
+            ids = [lookup.get((round(x, 3), round(y, 3))) for x, y in c]
+            if None in ids:
+                ok = False
+                break
+            local.extend(ids)
+        if not ok or not local:
+            continue
+        lon, lat = to4326.transform(pts[:, 0], pts[:, 1])
+        verts.append(np.c_[qx(lon), qy(lat)].astype("<u2"))
+        tri_idx.append(np.asarray(local, "u1"))
+        starts.append(nv)
+        nv += len(pts)
+        n_ext.append(len(rings[0]))
+        n_tri.append(len(local) // 3)
+        hdm.append(min(65535, round(float(hgt) * 10)))
+    blob = b"".join([
+        np.asarray([len(starts)], "<u4").tobytes(),
+        np.asarray(n_ext, "u1").tobytes(), np.asarray([len(v) for v in verts], "u1").tobytes(),
+        np.asarray(n_tri, "<u2").tobytes(), np.asarray(hdm, "<u2").tobytes(),
+        np.concatenate(verts).tobytes(), np.concatenate(tri_idx).tobytes(),
+    ])
+    gz = gzip.compress(blob, 9)
+    print(f"buildings: {len(starts)} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
+    return {"n": len(starts), "gz": base64.b64encode(gz).decode()}
+
+
 def chaikin(xy, rounds=3):
     """Corner cutting; keeps the first and last vertex."""
     for _ in range(rounds):
@@ -144,14 +208,23 @@ def main():
     east, south = west + dw * dst_tr.a, north + dh * dst_tr.e
     # colour stretch on the bulk of the tile (p0.5..p98): Utrecht is mostly 0..5 m NAP, the ridge in the east saturates
     zlo, zhi = (float(np.nanpercentile(d4, q)) for q in (0.5, 98))
-    d4 = np.where(inside, np.clip(d4, zlo - 2, zhi + 5), zlo)
+    d4 = np.where(inside, np.maximum(d4, zlo - 2), zlo)        # no upper clip: the Heuvelrug keeps its real height
+    ztop = float(np.nanmax(d4))
     lat0 = (north + south) / 2
     mx, my = 111320 * np.cos(np.radians(lat0)), 110574.0
 
-    t = np.clip((d4 - zlo) / (zhi - zlo), 0, 1) ** 0.55
-    # light smoothing for the shading only: the 5 m DTM carries row/column survey stripes that the hillshade amplifies
-    hs = hillshade(gaussian_filter(d4, 1.2), dst_tr.a * mx, -dst_tr.e * my, ex=6.0)[..., None]
-    tex = tint(t) * (0.42 + 0.78 * hs)
+    # colour: the polders (zlo..zhi) use the lower 80 % of the palette, the ridge above zhi the upper 20 %
+    t_low = np.clip((d4 - zlo) / (zhi - zlo), 0, 1) ** 0.55 * 0.8
+    t_high = 0.8 + 0.2 * np.clip((d4 - zhi) / max(ztop - zhi, 1e-3), 0, 1) ** 0.7
+    t = np.where(d4 <= zhi, t_low, t_high)
+    # shading: three lights (NW key, W and N fill) on a lightly smoothed surface; the 5 m DTM has survey stripes
+    zs = gaussian_filter(d4, 0.8)
+    cx, cy = dst_tr.a * mx, -dst_tr.e * my
+    hs = (0.6 * hillshade(zs, cx, cy, az=315, alt=35, ex=5.0) + 0.25 * hillshade(zs, cx, cy, az=255, alt=45, ex=5.0)
+          + 0.15 * hillshade(zs, cx, cy, az=10, alt=50, ex=5.0))
+    gy, gx = np.gradient(zs, cy, cx)
+    slope = np.clip(np.hypot(gx, gy) / 0.35, 0, 1)             # steep banks a little darker, like real relief maps
+    tex = tint(t) * (0.40 + 0.80 * hs[..., None]) * (1 - 0.18 * slope[..., None])
     if a.green:                                                 # public green: woods darker, parks lighter
         gp = gpd.read_parquet(a.green).to_crs(4326)
         for kinds, col, k in ((("forest",), (40, 82, 48), 0.38), (("park", "garden", "recreation_ground"),
@@ -328,6 +401,7 @@ def main():
         sv = sv.cx[west:east, south:north]
         services = [[round(g.x, 6), round(g.y, 6), t, None if pd.isna(n) else str(n)]
                     for g, t, n in zip(sv.geometry, sv.service_type, sv["name"]) if g is not None]
+    bld = encode_buildings(a.buildings, a.min_building_m2, (west, south, east, north)) if a.buildings else None
     op = run / "outlets.parquet"
     outlets = []
     if op.exists():
@@ -348,6 +422,7 @@ def main():
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
+        "bld": bld, "ztop": ztop,
         "ind": ind, "services": services, "outlets": outlets, "sources": sources,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],

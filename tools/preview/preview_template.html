@@ -165,7 +165,7 @@
 
 <div id="tools" class="card">
   <div class="switch" style="border:0;border-radius:0;display:flex" id="dim"><button data-v="3d" class="on">3D</button><button data-v="2d">2D</button></div>
-  <label>Relief <b id="exv">×20</b><input id="ex" type="range" min="1" max="40" value="20" aria-label="Vertical exaggeration"></label>
+  <label>Relief <b id="exv">×8</b><input id="ex" type="range" min="1" max="40" value="8" aria-label="Vertical exaggeration"></label>
   <button id="extrude" class="wide" title="Cell height: terrain or the selected value">Height: terrain</button>
   <button id="play">Pause</button>
   <button id="snap" class="wide" title="Save the current view as a 3840 px wide PNG">Save 4K</button>
@@ -185,8 +185,8 @@ const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, Scatterp
        DirectionalLight, LinearInterpolator} = deck;
 const [W, S, E, N] = D.bounds;
 const M4 = D.m4, IND = D.ind || {};
-const state = {mode: 'terrain', dim: '3d', ex: 20, run: true, t: 0, ind: M4 ? 'risk_class' : 'elevation',
-               extrude: 'terrain', trace: null, cell: null, ovl: {flow: true, outlets: true, services: false}};
+const state = {mode: 'terrain', dim: '3d', ex: 8, run: true, t: 0, ind: M4 ? 'risk_class' : 'elevation',
+               extrude: 'terrain', trace: null, cell: null, ovl: {flow: true, outlets: true, services: false, bld: true}};
 const fmt = (x, d = 0) => x == null || Number.isNaN(x) ? '–' :
   Number(x).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
 const $ = id => document.getElementById(id);
@@ -285,6 +285,7 @@ const SVC = {hospital: ['Hospitals', '#e8eaec'], pharmacy: ['Pharmacies', '#9fd6
 const svcN = {}; (D.services || []).forEach(s => { svcN[s[2]] = (svcN[s[2]] || 0) + 1; });
 state.svc = new Set(['hospital']);
 $('ovl').innerHTML =
+  (D.bld ? `<label class="chk"><input type="checkbox" data-o="bld" checked><span>Buildings, real height</span><em>${fmt(D.bld.n)}</em></label>` : '') +
   `<label class="chk"><input type="checkbox" data-o="flow" checked><span>Water flow paths</span><em>${fmt(D.qa.km)} km</em></label>` +
   (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>Outlets</span><em>${D.outlets.length}</em></label>` : '') +
   Object.keys(SVC).filter(k => svcN[k]).map(k => `<label class="chk"><input type="checkbox" data-s="${k}" ${state.svc.has(k) ? 'checked' : ''}>` +
@@ -396,6 +397,9 @@ function layers() {
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}}));
+    if (BMESH && state.ovl.bld) L.push(new SimpleMeshLayer({
+      id: 'buildings', data: TERRAIN, mesh: BMESH, getPosition: d => d.p, getColor: [228, 223, 214],
+      material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}, updateTriggers: {getPosition: BMESH_K}}));
     if (state.ovl.flow) L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
   } else {
     L.push(new SolidPolygonLayer({
@@ -427,6 +431,67 @@ function zMeshAt(lon, lat) {        // nearest vertex height of the drawn mesh
   const {gw, gh} = MGRID, [w0, s0, e0, n0] = MGRID.b;
   const c = Math.round((lon - w0) / (e0 - w0) * (gw - 1)), r = Math.round((n0 - lat) / (n0 - s0) * (gh - 1));
   return MGRID.g[Math.min(gh - 1, Math.max(0, r)) * gw + Math.min(gw - 1, Math.max(0, c))];
+}
+
+// ---- buildings: 3D BAG footprints extruded to height_m (real height) on the exaggerated ground --------------------
+let BMESH = null, BMESH_K = 0, BLD = null;
+async function loadBuildings() {
+  if (!D.bld) return;
+  const bin = Uint8Array.from(atob(D.bld.gz), c => c.charCodeAt(0));
+  const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const u8 = new Uint8Array(buf), n = new DataView(buf).getUint32(0, true); let o = 4;
+  const u16 = (off, len) => new Uint16Array(buf.slice(off, off + len * 2));
+  const nExt = u8.subarray(o, o + n); o += n;
+  const nV = u8.subarray(o, o + n); o += n;
+  const nTri = u16(o, n); o += 2 * n;
+  const hdm = u16(o, n); o += 2 * n;
+  let totV = 0, totT = 0, wallV = 0;
+  for (let i = 0; i < n; i++) { totV += nV[i]; totT += nTri[i]; wallV += nExt[i] * 4; }
+  const Q = u16(o, totV * 2); o += totV * 4;
+  const T = u8.subarray(o, o + totT * 3);
+  const NV = totV + wallV, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3);
+  const ground = new Float32Array(NV), rel = new Float32Array(NV), idx = new Uint32Array(totT * 3 + wallV / 4 * 6);
+  const X = q => (W + q / 65535 * (E - W) - LON0) * MX, Y = q => (N - q / 65535 * (N - S) - LAT0) * MY;
+  const lonQ = q => W + q / 65535 * (E - W), latQ = q => N - q / 65535 * (N - S);
+  let v = 0, k = 0, qv = 0, qt = 0;
+  for (let b = 0; b < n; b++) {
+    const nv = nV[b], ne = nExt[b], h = hdm[b] / 10;
+    let g = Infinity;
+    for (let j = 0; j < ne; j++) g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
+    const roof0 = v;
+    for (let j = 0; j < nv; j++) {                  // roof
+      pos[v * 3] = X(Q[(qv + j) * 2]); pos[v * 3 + 1] = Y(Q[(qv + j) * 2 + 1]); nor[v * 3 + 2] = 1;
+      ground[v] = g; rel[v] = h; v++;
+    }
+    for (let t = 0; t < nTri[b] * 3; t += 3) {      // CDT triangles, wound for an upward normal
+      const a = roof0 + T[qt + t], c = roof0 + T[qt + t + 1], d = roof0 + T[qt + t + 2];
+      const cross = (pos[c * 3] - pos[a * 3]) * (pos[d * 3 + 1] - pos[a * 3 + 1]) - (pos[c * 3 + 1] - pos[a * 3 + 1]) * (pos[d * 3] - pos[a * 3]);
+      if (cross >= 0) idx.set([a, c, d], k); else idx.set([a, d, c], k); k += 3;
+    }
+    for (let j = 0; j < ne; j++) {                  // walls: one quad per exterior edge, flat normals
+      const p = roof0 + j, q = roof0 + (j + 1) % ne;
+      const x0 = pos[p * 3], y0 = pos[p * 3 + 1], x1 = pos[q * 3], y1 = pos[q * 3 + 1];
+      let nx = y1 - y0, ny = -(x1 - x0); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      const w0 = v;
+      for (const [x, y, r] of [[x0, y0, -2], [x1, y1, -2], [x1, y1, h], [x0, y0, h]]) {
+        pos[v * 3] = x; pos[v * 3 + 1] = y; nor[v * 3] = nx; nor[v * 3 + 1] = ny; ground[v] = g; rel[v] = r; v++;
+      }
+      idx.set([w0, w0 + 1, w0 + 2, w0, w0 + 2, w0 + 3], k); k += 6;
+    }
+    qv += nv; qt += nTri[b] * 3;
+  }
+  BLD = {pos, nor, ground, rel, idx: idx.subarray(0, k), nv: v};
+  placeBuildings();
+}
+function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
+  if (!BLD) return;
+  const e = ex(), {pos, ground, rel} = BLD;
+  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + rel[i];
+  BMESH = {attributes: {POSITION: {value: pos.slice(0, BLD.nv * 3), size: 3}, NORMAL: {value: BLD.nor.subarray(0, BLD.nv * 3), size: 3},
+                        TEXCOORD_0: {value: new Float32Array(BLD.nv * 2), size: 2}},
+           indices: {value: BLD.idx, size: 1}};
+  BMESH_K++;
+  dk.setProps({layers: layers()});
 }
 
 // ---- drop water + inspect --------------------------------------------------------------------------------------------
@@ -624,6 +689,7 @@ const dk = new Deck({
   }
 });
 window.__deck = dk;
+window.__view = v => { VS = {...VS, ...v}; dk.setProps({viewState: VS}); furniture(); };
 
 // scale bar + north arrow
 function furniture() {
@@ -662,9 +728,10 @@ $('dim').addEventListener('click', ev => {
   VS = {...VS, pitch: is3d ? V3.pitch : 0, bearing: is3d ? V3.bearing : 0, latitude: LAT0 - (is3d ? V3.latOff : 0),
         longitude: LON0, zoom: is3d ? Z3 : Z2, transitionDuration: 700,
         transitionInterpolator: new LinearInterpolator(['pitch', 'bearing', 'latitude', 'longitude', 'zoom'])};
-  dk.setProps({viewState: VS}); refresh();
+  dk.setProps({viewState: VS}); placeBuildings(); refresh();
 });
 $('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; dk.setProps({layers: layers()}); });
+$('ex').addEventListener('change', placeBuildings);
 $('extrude').addEventListener('click', () => { state.extrude = state.extrude === 'value' ? 'terrain' : 'value'; refresh(); });
 $('play').addEventListener('click', () => { state.run = !state.run; $('play').textContent = state.run ? 'Pause' : 'Play'; });
 $('ix').addEventListener('click', closeInspector);
@@ -683,6 +750,7 @@ $('snap').addEventListener('click', () => {
   }));
 });
 refresh(); furniture();
+loadBuildings().then(() => { window.__bldReady = BLD ? BLD.nv : 0; }).catch(e => { console.error('buildings', e); window.__bldReady = -1; });
 
 let last = performance.now();
 function tick(now) {
