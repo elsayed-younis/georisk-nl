@@ -46,6 +46,26 @@
   #tip { position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:10px;
     padding:8px 10px; font-size:11.5px; display:none; white-space:nowrap; z-index:5; }
   #tip b { font-weight:600; }
+  #side .cta { margin-top:10px; font-size:12px; color:#ffe6a6; }
+  #side .cta i { display:inline-block; width:8px; height:8px; border-radius:50%; background:#ffd879; margin-right:6px;
+    box-shadow:0 0 8px #ffd879; vertical-align:0; }
+  body:not(.hexmode) .hexonly { display:none; }
+  #lg-risk { display:none; } body.hexmode.risk #lg-risk { display:block; } body.hexmode.risk #lg-elev { display:none; }
+  #lg-risk .chips { display:grid; grid-template-columns:1fr 1fr; gap:4px 10px; margin:8px 0 4px; }
+  .chip { display:flex; align-items:center; gap:6px; color:var(--muted); white-space:nowrap; }
+  .chip i { width:11px; height:11px; border-radius:3px; flex:none; }
+  #lg-risk .src { color:var(--dim); font-size:10px; }
+  #drop { left:calc(16px + var(--sal)); bottom:calc(16px + var(--sab)); width:300px; padding:14px 16px; display:none; }
+  body.dropping #drop { display:block; }
+  #drop .big { font-size:26px; font-weight:500; margin:4px 0 0; font-variant-numeric:tabular-nums; }
+  #drop .big small { font-size:13px; color:var(--muted); font-weight:400; }
+  #drop .rows { margin:8px 0; padding:8px 0; border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+    display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; }
+  #drop .num { font-size:16px; font-variant-numeric:tabular-nums; } #drop .lbl { font-size:10.5px; color:var(--dim); }
+  #drop .cls { display:flex; height:8px; border-radius:4px; overflow:hidden; margin:6px 0 4px; }
+  #drop .fine { font-size:10.5px; color:var(--dim); }
+  #drop button { position:absolute; right:10px; top:10px; border:1px solid var(--line); background:var(--chip); color:var(--muted);
+    border-radius:8px; font:inherit; font-size:12px; padding:5px 10px; cursor:pointer; min-height:30px; }
   @media (max-width: 720px) {
     #side { left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat)); width:auto; padding:11px 13px; }
     #side h1 { font-size:19px; margin:3px 0 2px; }
@@ -57,7 +77,14 @@
     .seg button { padding:6px 4px; }
     #controls label.ex { grid-column:1 / -1; order:-1; }
     .seg button { min-height:38px; font-size:13px; }
-    #legend { right:calc(10px + var(--sar)); bottom:calc(122px + var(--sab)); width:168px; padding:8px 10px; font-size:10px; }
+    #legend { right:calc(10px + var(--sar)); bottom:calc(var(--ch, 112px) + 10px + var(--sab)); width:168px; padding:8px 10px; font-size:10px; }
+    #controls #hc { grid-column:1 / -1; order:5; }
+    #side .cta { margin-top:6px; font-size:11.5px; }
+    #drop { left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); width:auto;
+      bottom:calc(var(--ch, 112px) + 10px + var(--sab)); padding:10px 12px; }
+    #drop .big { font-size:20px; } #drop .rows { grid-template-columns:repeat(4,1fr); gap:4px 8px; margin:6px 0; padding:6px 0; }
+    #drop .num { font-size:14px; } #drop .fine.x { display:none; } #drop .cls { margin-bottom:0; }
+    body.dropping #legend { display:none; }
     #legend .flow { margin-top:6px; }
     #legend .flow span { display:none; }
     #hint { display:none; }
@@ -71,29 +98,35 @@
   <h1>Where the water goes</h1>
   <div class="sub" id="sub"></div>
   <div class="grid" id="stats"></div>
-  <div class="note">Screening only: gravity flow on the AHN terrain with waterways burned in. Pumps, weirs, culverts and sewers are not modelled; polders are managed water.</div>
+  <div class="cta"><i></i>Tap the map to drop water and follow it to the outlet</div>
+  <div class="note" style="margin-top:8px">Screening only: gravity flow on the AHN terrain with waterways burned in. Pumps, weirs, culverts and sewers are not modelled; polders are managed water.</div>
 </div>
 <div id="controls" class="panel">
   <div class="seg" id="mode"><button data-v="terrain" class="on">Terrain</button><button data-v="hex">H3</button></div>
   <div class="seg" id="dim"><button data-v="3d" class="on">3D</button><button data-v="2d">2D</button></div>
   <label class="ex">Height × <b id="exv">20</b><input id="ex" type="range" min="1" max="40" value="20" aria-label="Vertical exaggeration"></label>
+  <div class="seg hexonly" id="hc"><button data-v="elev">Elevation</button><button data-v="risk" class="on">Risk · M4</button></div>
   <div class="seg" id="anim"><button data-v="on" class="on">Flow ▶</button><button data-v="off">Pause</button></div>
 </div>
 <div id="legend" class="panel">
-  <div class="kicker">Elevation · m NAP</div>
+  <div id="lg-elev"><div class="kicker">Elevation · m NAP</div>
   <div class="bar" id="bar"></div>
-  <div class="row"><span id="zlo"></span><span id="zmid"></span><span id="zhi"></span></div>
+  <div class="row"><span id="zlo"></span><span id="zmid"></span><span id="zhi"></span></div></div>
+  <div id="lg-risk"><div class="kicker">Livability risk · M4</div><div class="chips" id="chips"></div>
+  <div class="src" id="m4src"></div></div>
   <div class="flow"><span><i style="height:1px"></i><i style="height:2px"></i><i style="height:4px"></i></span> Water flow · width = stream order</div>
 </div>
-<div id="hint" class="panel">Drag to orbit · scroll to zoom · right-drag to pan · tap a line or hex</div>
+<div id="hint" class="panel">Click to drop water · drag to orbit · scroll to zoom · right-drag to pan</div>
+<div id="drop" class="panel"><div class="kicker">Drop of water</div><div id="dropbody"></div><button id="dropclear">Clear</button></div>
 <div id="tip"></div>
 <script>/*__DECK__*/</script>
 <script>
 const D = /*__DATA__*/null;
-const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, LightingEffect, AmbientLight,
+const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, ScatterplotLayer, LightingEffect, AmbientLight,
        DirectionalLight, LinearInterpolator} = deck;
 const [W, S, E, N] = D.bounds;
-const state = {mode: 'terrain', dim: '3d', ex: 20, run: true, t: 0};
+const M4 = D.m4;
+const state = {mode: 'terrain', dim: '3d', ex: 20, run: true, t: 0, hc: M4 ? 'risk' : 'elev', trace: null};
 const fmt = (x, d = 0) => Number(x).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
 
 // ---- panels -------------------------------------------------------------------------------------------------------
@@ -108,6 +141,17 @@ document.getElementById('bar').style.background =
 document.getElementById('zlo').textContent = fmt(D.zmin, 0);
 document.getElementById('zmid').textContent = fmt((D.zmin + D.zmax) / 2, 0);
 document.getElementById('zhi').textContent = fmt(D.zmax, 0);
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const CLASSES = ['low', 'moderate', 'elevated', 'high', 'unknown'];
+const RISK = M4 ? Object.fromEntries(CLASSES.map(k => [k, rgb(M4.colors[k] || '#bdbdbd')])) : {};
+if (M4) {
+  const n = {}; D.hexes.forEach(h => { const k = h.rc || 'unknown'; n[k] = (n[k] || 0) + 1; });
+  document.getElementById('chips').innerHTML = CLASSES.map(k =>
+    `<div class="chip"><i style="background:${M4.colors[k]}"></i>${k} · ${fmt(n[k] || 0)}</div>`).join('');
+  document.getElementById('m4src').textContent = `final_livability_table · run ${M4.run || '?'} · model ${M4.model || '?'}`;
+} else {
+  document.getElementById('hc').remove();
+}
 
 // ---- helpers ------------------------------------------------------------------------------------------------------
 const ex = () => state.dim === '2d' ? 0.02 : state.ex;
@@ -198,7 +242,7 @@ function layers() {
   const e = ex(), L = [];
   if (state.mode === 'terrain') {
     L.push(new SimpleMeshLayer({
-      id: 'terrain', data: TERRAIN, mesh: MESH, texture: D.tex, getPosition: d => d.p, getScale: [1, 1, e],
+      id: 'terrain', data: TERRAIN, mesh: MESH, texture: D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9729, [10240]: 9729}, updateTriggers: {getScale: e}
     }));
@@ -207,15 +251,120 @@ function layers() {
     const top = z => state.dim === '3d' ? ((z ?? D.zmin) - D.zmin + 0.5) * e : 0;
     L.push(new SolidPolygonLayer({
       id: 'hex', data: D.hexes, getPolygon: d => d.poly, extruded: state.dim === '3d',
-      getElevation: d => top(d.z), getFillColor: d => colorFor(d.z), getLineColor: [0, 0, 0, 0],
+      getElevation: d => top(d.z), getFillColor: (d, {index}) => hexFill(d, index), getLineColor: [0, 0, 0, 0],
       material: {ambient: 0.55, diffuse: 0.6, shininess: 10}, pickable: true,
-      updateTriggers: {getElevation: [e, state.dim]}
+      updateTriggers: {getElevation: [e, state.dim], getFillColor: [state.hc, state.trace && state.trace.k]}
     }));
     L.push(...waterLayers('hexflow', D.links, d => d.p.map(([x, y, z]) => [x, y, top(z) + 3]), 0, D.hmax));
     L.push(new PathLayer({id: 'outline', data: D.outline, getPath: d => d.concat([d[0]]).map(([x, y]) => [x, y, 1]),
       getColor: [220, 235, 225, 50], getWidth: 1, widthUnits: 'pixels'}));
   }
+  if (state.trace && !state.trace.miss) L.push(...traceLayers());
   return L;
+}
+
+// ---- drop water: snap to the nearest reach, follow downstream_segment_id to the outlet -----------------------------
+const SNAP = 600;                                  // m; the stream network is ~470 m apart on average
+const VX = []; D.paths.forEach((p, i) => p.p.forEach((_, j) => VX.push(i, j)));
+const BY_ID = new Map(D.paths.map((p, i) => [p.id, i]));
+const HEXC = D.hexes.map(h => {
+  let x = 0, y = 0; h.poly.forEach(([a, b]) => { x += a; y += b; }); return [x / h.poly.length, y / h.poly.length];
+});
+const metres = pts => { const t = [0]; for (let k = 1; k < pts.length; k++)
+  t.push(t[k - 1] + Math.hypot((pts[k][0] - pts[k - 1][0]) * MX, (pts[k][1] - pts[k - 1][1]) * MY)); return t; };
+let traceN = 0;
+
+function nearestVertex(lon, lat) {
+  let best = -1, bd = Infinity;
+  for (let k = 0; k < VX.length; k += 2) {
+    const v = D.paths[VX[k]].p[VX[k + 1]], dx = (v[0] - lon) * MX, dy = (v[1] - lat) * MY, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best < 0 ? null : {i: VX[best], j: VX[best + 1], d: Math.sqrt(bd)};
+}
+
+function dropAt(lon, lat) {
+  const n = nearestVertex(lon, lat);
+  if (!n || n.d > SNAP) { state.trace = {miss: true, d: n && n.d, k: ++traceN}; return showDrop(); }
+  const pts = [], cells = [], seen = new Set();
+  let i = n.i, first = true, len = 0, z0 = null, z1 = null, reaches = 0;
+  for (let guard = 0; i !== undefined && guard < 5000; guard++) {
+    const p = D.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;   // vertices are <= 40 m apart
+    if (first) z0 = p.z0 + (p.z1 - p.z0) * frac;
+    len += p.len * (1 - frac); z1 = p.z1; reaches++;
+    pts.push(...p.p.slice(first ? n.j : 0));
+    for (const c of p.h.slice(Math.floor(frac * p.h.length))) if (!seen.has(c)) { seen.add(c); cells.push(c); }
+    first = false;
+    if (p.ds < 0) break;
+    i = BY_ID.get(p.ds);
+  }
+  const hpts = cells.map(c => [...HEXC[c], D.hexes[c].z]);
+  state.trace = {k: ++traceN, pts, ts: metres(pts), hpts, hts: metres(hpts), cells, hit: new Set(cells),
+                 len, z0, z1, reaches, open: i === undefined};
+  showDrop();
+}
+
+function showDrop() {
+  const T = state.trace, el = document.getElementById('dropbody');
+  document.body.classList.toggle('dropping', !!T);
+  if (T && T.miss) {
+    el.innerHTML = `<div class="big" style="font-size:16px">No stream within ${SNAP} m</div>` +
+      `<div class="fine">Nearest reach is ${T.d ? fmt(T.d / 1000, 1) + ' km' : 'out of range'} away. Tap closer to a blue line.</div>`;
+  } else if (T) {
+    const H = T.cells.map(c => D.hexes[c]);
+    let pop = 0, sup = 0, nb = 0, minS = null; const cls = {};
+    H.forEach(h => {
+      if (h.pop == null) sup++; else pop += h.pop;
+      nb += h.nb || 0; const k = h.rc || 'unknown'; cls[k] = (cls[k] || 0) + 1;
+      if (h.s != null && (minS === null || h.s < minS)) minS = h.s;
+    });
+    const fall = T.z0 - T.z1;
+    el.innerHTML =
+      `<div class="big">${fmt(T.len / 1000, 1)} km <small>to the ${T.open ? 'edge of the tile' : 'outlet'}</small></div>` +
+      `<div class="fine">${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP · ${fall >= 0 ? 'falls' : 'rises'} ${fmt(Math.abs(fall), 1)} m · ${T.reaches} reaches</div>` +
+      `<div class="rows">` +
+      `<div><div class="num">${fmt(H.length)}</div><div class="lbl">hexes crossed</div></div>` +
+      (M4 ? `<div><div class="num">${fmt(pop)}</div><div class="lbl">people${sup ? ` (+${sup} suppr.)` : ''}</div></div>` +
+            `<div><div class="num">${fmt(nb)}</div><div class="lbl">buildings</div></div>` +
+            `<div><div class="num">${minS == null ? '–' : fmt(minS, 2)}</div><div class="lbl">lowest livability</div></div>`
+          : '') + `</div>` +
+      (M4 ? `<div class="cls">${CLASSES.filter(k => cls[k]).map(k =>
+              `<i style="flex:${cls[k]};background:${M4.colors[k]}" title="${k} ${cls[k]}"></i>`).join('')}</div>` +
+            `<div class="fine x">${CLASSES.filter(k => cls[k]).map(k => `${k} ${cls[k]}`).join(' · ')}</div>` : '') +
+      `<div class="fine x" style="margin-top:4px">Gravity path on the DTM: pumps, weirs and culverts are not modelled.</div>`;
+  }
+  window.__dropInfo = T && {miss: !!T.miss, km: T.len && +(T.len / 1000).toFixed(2), cells: T.cells && T.cells.length,
+                           reaches: T.reaches, z0: T.z0, z1: T.z1};
+  syncUI(); dk.setProps({layers: layers()});
+}
+window.__drop = dropAt;
+
+function traceLayers() {
+  const T = state.trace, e = ex(), hex = state.mode === 'hex';
+  const top = z => state.dim === '3d' ? ((z ?? D.zmin) - D.zmin + 0.5) * e : 0;
+  const path = hex ? T.hpts.map(([x, y, z]) => [x, y, top(z) + 8]) : pathZ(T.pts).map(([x, y, z]) => [x, y, z + 3]);
+  const ts = hex ? T.hts : T.ts, tl = ts[ts.length - 1] || 1, trail = Math.max(500, tl * 0.15);
+  const ut = {getPath: [e, state.dim, state.mode, T.k]}, data = [T];
+  const ends = [{p: path[0], c: [255, 222, 140]}, {p: path[path.length - 1], c: [120, 200, 255]}];
+  return [
+    new PathLayer({id: 'trace-glow', data, getPath: () => path, getColor: [255, 200, 90, 55], getWidth: 16,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut}),
+    new PathLayer({id: 'trace-core', data, getPath: () => path, getColor: [255, 228, 160, 240], getWidth: 3.4,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, updateTriggers: ut}),
+    new TripsLayer({id: 'trace-drop', data, getPath: () => path, getTimestamps: () => ts, getColor: [255, 255, 255],
+      getWidth: 8, widthUnits: 'pixels', capRounded: true, jointRounded: true, trailLength: trail, fadeTrail: true,
+      currentTime: (state.t * 1.6) % (tl + trail), parameters: ADD, updateTriggers: ut}),
+    new ScatterplotLayer({id: 'trace-ends', data: ends, getPosition: d => d.p, getFillColor: d => d.c, getRadius: 6,
+      radiusUnits: 'pixels', stroked: true, getLineColor: [15, 20, 18], lineWidthUnits: 'pixels', getLineWidth: 2,
+      parameters: {depthTest: false}, updateTriggers: {getPosition: ut.getPath}}),
+  ];
+}
+
+function hexFill(d, i) {
+  const c = state.hc === 'risk' && M4 ? RISK[d.rc] || RISK.unknown : colorFor(d.z);
+  const T = state.trace;
+  if (!T || T.miss) return c;
+  return T.hit.has(i) ? c : c.map(v => Math.round(v * 0.55 + 14));   // dim what the water does not cross
 }
 
 // ---- view ---------------------------------------------------------------------------------------------------------
@@ -234,11 +383,18 @@ const dk = new Deck({
   onViewStateChange: ({viewState}) => { VS = viewState; dk.setProps({viewState: VS}); },
   layers: layers(),
   getTooltip: null,
+  onClick: ({x, y}) => {
+    const pk = dk.pickObject({x, y, radius: 2, unproject3D: true});
+    const c = (pk && pk.coordinate) || dk.getViewports()[0].unproject([x, y]);
+    if (c) dropAt(c[0], c[1]);
+  },
   onHover: ({object, layer, x, y}) => {
-    if (!object) { tip.style.display = 'none'; return; }
+    if (!object || !layer || layer.id === 'terrain') { tip.style.display = 'none'; return; }
     tip.innerHTML = layer.id === 'hex'
       ? `<b>${object.id}</b><br>dem_mean_m ${object.z ?? 'NULL'} · dem_min_m ${object.zmin ?? 'NULL'}<br>` +
-        `valid_pixel_frac_dem ${object.v}<br>downstream_h3_id ${object.ds ?? 'NULL (local sink)'}`
+        `valid_pixel_frac_dem ${object.v}<br>downstream_h3_id ${object.ds ?? 'NULL (local sink)'}` +
+        (M4 ? `<br>livability ${object.s ?? 'NULL'} · <b>${object.rc || 'no M4 row'}</b><br>` +
+              `pop ${object.pop ?? 'suppressed'} · buildings ${object.nb ?? 'NULL'} · bluespot ${object.bs ?? 'NULL'} m` : '')
       : `<b>Reach ${object.id}</b> · Strahler ${object.o}<br>upstream area ${object.a} km²`;
     const r = dk.getCanvas().getBoundingClientRect();
     Object.assign(tip.style, {display: 'block', left: Math.min(x + 12, r.width - 230) + 'px', top: (y + 12) + 'px'});
@@ -254,7 +410,16 @@ function seg(id, key, after) {
     state[key] = b.dataset.v; if (after) after(); dk.setProps({layers: layers()});
   });
 }
-seg('mode', 'mode');
+function syncUI() {
+  document.body.classList.toggle('hexmode', state.mode === 'hex');
+  document.body.classList.toggle('risk', state.hc === 'risk');
+  document.documentElement.style.setProperty('--ch', document.getElementById('controls').offsetHeight + 'px');
+}
+seg('mode', 'mode', syncUI);
+if (M4) seg('hc', 'hc', syncUI);
+document.getElementById('dropclear').addEventListener('click', () => { state.trace = null; showDrop(); });
+window.addEventListener('resize', syncUI);
+syncUI();
 seg('dim', 'dim', () => {
   const is3d = state.dim === '3d';
   VS = {...VS, pitch: is3d ? V3.pitch : 0, bearing: is3d ? V3.bearing : 0, latitude: LAT0 - (is3d ? V3.latOff : 0),

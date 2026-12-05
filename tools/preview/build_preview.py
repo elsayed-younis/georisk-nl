@@ -51,6 +51,8 @@ def args():
     ap.add_argument("--deck", required=True, help="deck.gl 8.9.36 dist.min.js (npm pack deck.gl@8.9.36)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="Utrecht golden tile")
+    ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
+    ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     return ap.parse_args()
 
 
@@ -72,6 +74,10 @@ def tint(t):
     stops = np.array([s for s, _ in PALETTE])
     cols = np.array([c for _, c in PALETTE], float)
     return np.stack([np.interp(t, stops, cols[:, i]) for i in range(3)], -1)
+
+
+def num(v, d=3):
+    return None if pd.isna(v) else round(float(v), d)
 
 
 def chaikin(xy, rounds=3):
@@ -159,7 +165,10 @@ def main():
         lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
         paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
                       "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
-                      "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id)})
+                      "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id),
+                      "ds": -1 if pd.isna(row.downstream_segment_id) else int(row.downstream_segment_id),
+                      "len": round(float(row.length_m), 1), "z0": round(float(row.z_start_m), 2),
+                      "z1": round(float(row.z_end_m), 2)})
     for p in paths:
         p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
     paths.sort(key=lambda p: p["o"])                            # trunks drawn last, on top
@@ -175,11 +184,26 @@ def main():
                       "ds": None if pd.isna(r.downstream_h3_id) else r.downstream_h3_id,
                       "v": round(float(r.valid_pixel_frac_dem), 3)})
     zmap = {x["id"]: x["z"] for x in hexes}
+    hidx = {x["id"]: i for i, x in enumerate(hexes)}
+
+    # M4 (optional): livability score / risk class per cell, for the risk colours and the drop's impact summary
+    m4 = None
+    if a.livability:
+        lt = pd.read_parquet(a.livability).set_index("h3_id")
+        m4 = json.loads((Path(a.livability).parent / "product.json").read_text())
+        for x in hexes:
+            if x["id"] not in lt.index:
+                continue
+            r = lt.loc[x["id"]]
+            x.update({"s": num(r["livability_score"]), "rc": str(r["risk_class"]),
+                      "fd": num(r["flood_domain_score"]), "pop": num(r["pop_total_value"], 0),
+                      "nb": num(r["n_buildings_value"], 0), "bs": num(r["bluespot_max_m_value"], 2)})
 
     # Hex flow, display only: follow each D8 reach through the res-9 cells it crosses. The master_table contract
     # (downstream_h3_id, lowest neighbour by dem_min_m) stays in the tooltip; on dead-flat polders it converges on
     # hex-level sinks ("stars"), which the D8 network does not.
     links: dict = {}
+    seg_cells: dict = {}
     for row in fp.itertuples():
         xy = np.asarray(row.geometry.segmentize(20.0).coords)
         lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
@@ -190,6 +214,7 @@ def main():
                 if seq and h3.grid_distance(seq[-1], c) > 1:
                     seq.extend(h3.grid_path_cells(seq[-1], c)[1:-1])
                 seq.append(c)
+        seg_cells[int(row.segment_id)] = [hidx[c] for c in seq if c in hidx]
         for c0, c1 in itertools.pairwise(seq):
             if c0 in zmap and c1 in zmap:
                 key = (c0, c1)
@@ -222,6 +247,9 @@ def main():
                           "t": [hmax - k, hmax - k + 1], "o": o})
     hex_links.sort(key=lambda x: x["o"])
 
+    for p in paths:
+        p["h"] = seg_cells.get(p["id"], [])
+
     from src.common.tiles import golden_cells
     outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
 
@@ -232,6 +260,8 @@ def main():
         "texRows": dh, "grid": base64.b64encode(grid.tobytes()).decode(), "gw": gw, "gh": gh,
         "gbounds": [west, g_s, g_e, north], "paths": paths, "dmax": dmax, "hexes": hexes,
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
+        "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
+                                       "model": m4.get("model_version"), "run": a.livability_run_id},
         "qa": {"cells": tq["rows"], "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],
                "maxOrder": fq["max_strahler"], "sinks": tq["downstream_sink_pct"],

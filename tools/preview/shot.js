@@ -1,5 +1,6 @@
 // Dev-only: screenshot the preview with Playwright and report console errors, network requests and frame rate.
-// usage: node tools/preview/shot.js <preview.html> <out.png> <width> <height> [dpr] [mobile] [click selectors, comma separated]
+// usage: node tools/preview/shot.js <preview.html> <out.png> <width> <height> [dpr] [mobile] [clicks]
+// clicks: comma separated; a CSS selector clicks that element, '@x:y' clicks (or taps, if mobile) the map at x,y
 const { chromium } = require('playwright');
 (async () => {
   const [,, file, out, w, h, dpr = '1', mobile = '0', clicks = ''] = process.argv;
@@ -13,13 +14,20 @@ const { chromium } = require('playwright');
   p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()); });
   await p.goto('file://' + file);
   await p.waitForTimeout(6000);
-  for (const c of clicks.split(',').filter(Boolean)) { await p.click(c); await p.waitForTimeout(2500); }
+  for (const c of clicks.split(',').filter(Boolean)) {
+    if (c.startsWith('@')) {
+      const [x, y] = c.slice(1).split(':').map(Number);
+      if (isMobile) await p.touchscreen.tap(x, y); else await p.mouse.click(x, y);
+    } else await p.click(c);
+    await p.waitForTimeout(2500);
+  }
+  const drop = await p.evaluate(() => window.__dropInfo || null);
   const fps = await p.evaluate(() => new Promise(res => {
     let n = 0; const t0 = performance.now();
     const f = () => { n++; if (performance.now() - t0 < 2000) requestAnimationFrame(f); else res(Math.round(n / 2)); };
     requestAnimationFrame(f);
   }));
   await p.screenshot({ path: out });
-  console.log(JSON.stringify({ out, fps, errors: errs.slice(0, 5), network_requests: net.length, net: net.slice(0, 5) }));
+  console.log(JSON.stringify({ out, fps, drop, errors: errs.slice(0, 5), network_requests: net.length, net: net.slice(0, 5) }));
   await b.close();
 })();
