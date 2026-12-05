@@ -35,8 +35,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from src.m3_fusion.hydro import fill_holes
 
-TEX_DEG = 0.00012        # texture pixel (~8 m E-W, ~13 m N-S at 52 N)
-MESH_MAX = 420           # mesh grid cells along the long side
+TEX_M = 6.0              # texture pixel, metres (square on the ground; the DTM is 5 m)
+TEX_MAX = 4096           # longest texture side: 4K, and the WebGL texture limit every phone supports
+MESH_MAX = 900           # mesh grid cells along the long side
 PALETTE = [              # low -> high: deep olive, moss, sage, khaki, sand
     (0.00, (38, 66, 46)), (0.22, (72, 104, 62)), (0.45, (122, 140, 84)),
     (0.70, (176, 168, 112)), (0.88, (208, 192, 146)), (1.00, (236, 226, 200)),
@@ -56,10 +57,11 @@ def args():
     return ap.parse_args()
 
 
-def png_b64(a):
+def jpg_b64(a, quality=90):
+    """Shaded relief is photo-like: JPEG is ~5x smaller than PNG at this size with no visible loss."""
     buf = io.BytesIO()
-    Image.fromarray(a).save(buf, "PNG", optimize=True)
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    Image.fromarray(a).save(buf, "JPEG", quality=quality, subsampling=0, optimize=True)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def hillshade(z, cell_x, cell_y, az=315, alt=38, ex=8.0):
@@ -100,7 +102,14 @@ def main():
         dem = fill_holes(src.read(1).astype("float32"))
         dem[dem == -9999] = np.nan
         tr, crs, w, h, b = src.transform, src.crs, src.width, src.height, src.bounds
-    dst_tr, dw, dh = calculate_default_transform(crs, "EPSG:4326", w, h, *b, resolution=TEX_DEG)
+    _, lat_c = pyproj.Transformer.from_crs(crs, 4326, always_xy=True).transform((b.left + b.right) / 2,
+                                                                                (b.bottom + b.top) / 2)
+    rx, ry = TEX_M / (111320 * np.cos(np.radians(lat_c))), TEX_M / 110574.0
+    _, dw, dh = calculate_default_transform(crs, "EPSG:4326", w, h, *b, resolution=(rx, ry))
+    if max(dw, dh) > TEX_MAX:                                   # coarser than TEX_M on a big DTM, never > 4K
+        k = max(dw, dh) / TEX_MAX
+        rx, ry = rx * k, ry * k
+    dst_tr, dw, dh = calculate_default_transform(crs, "EPSG:4326", w, h, *b, resolution=(rx, ry))
     d4 = np.full((dh, dw), np.nan, dtype="float32")
     reproject(dem, d4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
               resampling=Resampling.average, src_nodata=np.nan, dst_nodata=np.nan)
@@ -127,7 +136,8 @@ def main():
     tex = np.vstack([tex, np.tile(np.array([[[24, 33, 29]]], "uint8"), (2, dw, 1))])
 
     step = max(1, int(np.ceil(max(dh, dw) / MESH_MAX)))
-    grid = d4[::step, ::step].astype("float32")
+    # low-pass before decimating, so the mesh is the average surface and not aliased single pixels
+    grid = (gaussian_filter(d4, step / 2) if step > 1 else d4)[::step, ::step].astype("float32")
     gh, gw = grid.shape
     g_e, g_s = west + (gw - 1) * step * dst_tr.a, north + (gh - 1) * step * dst_tr.e
 
@@ -256,8 +266,9 @@ def main():
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
-        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": png_b64(tex),
-        "texRows": dh, "grid": base64.b64encode(grid.tobytes()).decode(), "gw": gw, "gh": gh,
+        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": jpg_b64(tex),
+        # grid: int16 centimetres, little endian
+        "texRows": dh, "grid": base64.b64encode(np.round(grid * 100).astype("<i2").tobytes()).decode(), "gw": gw, "gh": gh,
         "gbounds": [west, g_s, g_e, north], "paths": paths, "dmax": dmax, "hexes": hexes,
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],

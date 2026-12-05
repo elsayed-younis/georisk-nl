@@ -76,6 +76,7 @@
       display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:7px; }
     .seg button { padding:6px 4px; }
     #controls label.ex { grid-column:1 / -1; order:-1; }
+    #snap { display:none; }
     .seg button { min-height:38px; font-size:13px; }
     #legend { right:calc(10px + var(--sar)); bottom:calc(var(--ch, 112px) + 10px + var(--sab)); width:168px; padding:8px 10px; font-size:10px; }
     #controls #hc { grid-column:1 / -1; order:5; }
@@ -107,6 +108,7 @@
   <label class="ex">Height × <b id="exv">20</b><input id="ex" type="range" min="1" max="40" value="20" aria-label="Vertical exaggeration"></label>
   <div class="seg hexonly" id="hc"><button data-v="elev">Elevation</button><button data-v="risk" class="on">Risk · M4</button></div>
   <div class="seg" id="anim"><button data-v="on" class="on">Flow ▶</button><button data-v="off">Pause</button></div>
+  <div class="seg" id="snap"><button title="Save the current view as a 3840 px wide PNG">Save 4K image</button></div>
 </div>
 <div id="legend" class="panel">
   <div id="lg-elev"><div class="kicker">Elevation · m NAP</div>
@@ -176,7 +178,7 @@ const BASE = D.zmin - 18;        // slab thickness: ~360 m at x20, visible like 
 
 // ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
 const MESH = (() => {
-  const g = new Float32Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer);
+  const g = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
   const [gw, gh] = [D.gw, D.gh], [w0, s0, e0, n0] = D.gbounds;
   const nTop = gw * gh, ring = [];
   for (let c = 0; c < gw; c++) ring.push([0, c]);
@@ -244,7 +246,8 @@ function layers() {
     L.push(new SimpleMeshLayer({
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
-      textureParameters: {[10241]: 9729, [10240]: 9729}, updateTriggers: {getScale: e}
+      // trilinear + 16x anisotropic: the 4K texture stays sharp at a low pitch and does not shimmer zoomed out
+      textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}
     }));
     L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
   } else {
@@ -377,9 +380,16 @@ const lighting = new LightingEffect({
   sun: new DirectionalLight({color: [255, 244, 228], intensity: 1.3, direction: [-1, 2, -2.2]})
 });
 const tip = document.getElementById('tip');
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+if (window.WebGL2RenderingContext) {           // anisotropic filtering needs the extension enabled on the context
+  const _gc = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...a) {
+    const gl = _gc.apply(this, a); if (gl && gl.getExtension) gl.getExtension('EXT_texture_filter_anisotropic'); return gl;
+  };
+}
 const dk = new Deck({
   parent: document.getElementById('map'), viewState: VS, controller: {touchRotate: true, inertia: true},
-  effects: [lighting], useDevicePixels: Math.min(window.devicePixelRatio || 1, 2),
+  effects: [lighting], useDevicePixels: DPR, glOptions: {preserveDrawingBuffer: true, antialias: true},
   onViewStateChange: ({viewState}) => { VS = viewState; dk.setProps({viewState: VS}); },
   layers: layers(),
   getTooltip: null,
@@ -419,6 +429,19 @@ seg('mode', 'mode', syncUI);
 if (M4) seg('hc', 'hc', syncUI);
 document.getElementById('dropclear').addEventListener('click', () => { state.trace = null; showDrop(); });
 window.addEventListener('resize', syncUI);
+document.getElementById('snap').addEventListener('click', () => {
+  const c = dk.getCanvas(), k = Math.max(DPR, 3840 / c.clientWidth);
+  dk.setProps({useDevicePixels: k});
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    dk.redraw(true);
+    c.toBlob(b => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = `georisk_m3_${c.width}x${c.height}.png`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      dk.setProps({useDevicePixels: DPR});
+    }, 'image/png');
+  }));
+});
 syncUI();
 seg('dim', 'dim', () => {
   const is3d = state.dim === '3d';
