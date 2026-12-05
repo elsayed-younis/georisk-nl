@@ -126,6 +126,19 @@ def split_into_chunks(raw, chunk_dir):
     return sorted(chunk_dir.glob("chunk_*.parquet"))
 
 
+def polygonal(geoms):
+    """Keep only the polygon parts of every geometry (make_valid can return a GeometryCollection with lines
+    or points next to the polygon). A geometry with no polygon part becomes empty."""
+    out = []
+    for g in geoms:
+        if g is None or g.is_empty or g.geom_type in ("Polygon", "MultiPolygon"):
+            out.append(g)
+            continue
+        polys = [p for p in shapely.get_parts(g) if p.geom_type in ("Polygon", "MultiPolygon")]
+        out.append(shapely.union_all(polys) if polys else shapely.Polygon())
+    return out
+
+
 def process_chunk(path, area, source_version):
     """Pass 2 for one chunk: 2D, EPSG:28992, keep parts touching the area, repair, one row per building."""
     df = pq.read_table(path).to_pandas()
@@ -135,7 +148,10 @@ def process_chunk(path, area, source_version):
     parts = parts.to_crs(28992)
     parts = parts[parts.intersects(area)].copy()
     st = {"parts": int(len(parts)), "repaired": int((~parts.geometry.is_valid).sum())}
-    parts["geometry"] = parts.geometry.make_valid()
+    parts["geometry"] = gpd.GeoSeries(polygonal(parts.geometry.make_valid()), index=parts.index, crs=28992)
+    empty = parts.geometry.is_empty
+    st["no_polygon_part_dropped"] = int(empty.sum())
+    parts = parts[~empty]
 
     # one row per building: highest part, lowest ground
     dup = parts["identificatie"].duplicated(keep=False)
@@ -144,6 +160,8 @@ def process_chunk(path, area, source_version):
         aggfunc={"height": "max", "base_height": "min", "bouwjaar": "first", "status": "first"},
     ).reset_index()
     b = gpd.GeoDataFrame(pd.concat([parts[~dup], multi], ignore_index=True), geometry="geometry", crs=28992)
+    b["geometry"] = gpd.GeoSeries(polygonal(b.geometry), index=b.index, crs=28992)
+    assert b.geom_type.isin(["Polygon", "MultiPolygon"]).all(), "non-polygon building geometry left"
 
     # contract table (SCHEMA 1.2); height is relative to the ground in LOD1.3
     st["height_nan"] = int(b["height"].isna().sum())
@@ -218,7 +236,7 @@ def main():
     chunk_dir = MODE_DATA / "work" / "buildings_chunks"
     chunks = split_into_chunks(raw, chunk_dir)
     print(f"split into {len(chunks)} chunks | {time.time() - t:.0f} s", flush=True)
-    results, tot = [], {"parts": 0, "repaired": 0, "height_nan": 0, "clipped": 0}
+    results, tot = [], {"parts": 0, "repaired": 0, "no_polygon_part_dropped": 0, "height_nan": 0, "clipped": 0}
     for i, path in enumerate(chunks, 1):
         g_part, st = process_chunk(path, area, source_version)
         results.append(g_part)
@@ -254,6 +272,8 @@ def main():
             "not the highest roof point (confirmed by M0)",
             coverage_note(),
             f"{n_multi} MultiPolygon buildings kept as they are (M0 decision)",
+            "invalid footprints repaired with make_valid; only their polygon parts are kept (lines or points that "
+            "make_valid can add are dropped), so every geometry is Polygon or MultiPolygon",
         ],
     }
     qa_report = {
@@ -262,6 +282,7 @@ def main():
                    "share_intersecting_aoi": share_aoi},
         "stats": {
             "rows": qa["rows"], "source_parts_in_tile": tot["parts"], "repaired_geometries": tot["repaired"],
+            "parts_without_polygon_dropped": tot["no_polygon_part_dropped"],
             "height_nan": tot["height_nan"], "height_clipped_to_zero": tot["clipped"],
             "multipolygon_buildings": n_multi,
             "height_m": {k: round(float(v), 2) for k, v in g["height_m"].describe().items()},
