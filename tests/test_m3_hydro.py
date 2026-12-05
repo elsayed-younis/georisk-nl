@@ -148,3 +148,15 @@ def test_flat_cells_pointing_at_each_other_are_rerouted():
     assert (o.geometry.x < X0 + 4 * RES).all(), "a stream ends inside the flat"
     rep = qa_flow_paths(out["flow_paths"], o, raster_bounds=out["raster_bounds"])
     assert rep["outlets_inside_area"] == 0
+
+
+def test_publish_gate_refuses_before_any_work(monkeypatch):
+    from src.m3_fusion import run_terrain_flow as rtf
+
+    base = ["--dtm", "does_not_exist.tif", "--out", "unused", "--publish"]
+    monkeypatch.setenv("RUN_MODE", "prod")
+    with pytest.raises(SystemExit, match="confirm-prod"):
+        rtf.main(base + ["--dtm-run-id", "20261205T000000000Z-abcd"])
+    monkeypatch.setenv("RUN_MODE", "sample")
+    with pytest.raises(SystemExit, match="not published"):
+        rtf.main(base + ["--dtm-run-id", "local:7f22e60e53f3"])

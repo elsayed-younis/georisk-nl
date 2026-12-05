@@ -11,8 +11,9 @@ Example (golden tile, local files):
     python -m src.m3_fusion.run_terrain_flow --dtm dtm.tif --waterways waterways.parquet \
         --waterbodies waterbodies.parquet --cells golden --out out/ --dtm-run-id <run_id>
 
-Add --publish to upload to gold with lake.publish (needs AZURE_SAS_GOLD; RUN_MODE decides
-sample vs prod). Never overwrites: every publish is a new run_id.
+Add --publish to upload gold/hydro/flow_paths and gold/hydro/outlets with lake.publish (needs AZURE_SAS_GOLD).
+RUN_MODE (default sample) decides gold/samples/hydro vs gold/hydro; prod also needs --confirm-prod, and inputs must be
+published runs (not local:<sha> / unknown). Never overwrites: every publish is a new run_id.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,7 +93,20 @@ def main(argv=None) -> dict:
     ap.add_argument("--waterways-run-id", default=None)
     ap.add_argument("--skip-flow", action="store_true", help="terrain columns only (Part A)")
     ap.add_argument("--publish", action="store_true")
+    ap.add_argument("--confirm-prod", action="store_true", help="required to publish with RUN_MODE=prod")
     a = ap.parse_args(argv)
+    run_mode = os.getenv("RUN_MODE", "sample").strip().lower()
+    if a.publish:
+        if run_mode not in ("sample", "prod"):
+            raise SystemExit(f"RUN_MODE must be sample or prod, got {run_mode!r}")
+        if a.skip_flow:
+            raise SystemExit("--publish needs the flow paths: drop --skip-flow")
+        if run_mode == "prod" and not a.confirm_prod:
+            raise SystemExit("RUN_MODE=prod publishes to gold/hydro (the production path): add --confirm-prod")
+        unpublished = [r for r in (a.dtm_run_id, a.waterways_run_id) if r is None or r == "unknown"
+                       or str(r).startswith("local:")]
+        if unpublished:
+            raise SystemExit(f"inputs {unpublished} are not published silver runs: publish them first")
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -104,7 +120,7 @@ def main(argv=None) -> dict:
     source_runs = {"dtm": a.dtm_run_id}
     if a.waterways:
         source_runs["waterways"] = a.waterways_run_id or "unknown"
-    qa: dict = {"created_at": datetime.now(UTC).isoformat()}
+    qa: dict = {"created_at": datetime.now(UTC).isoformat(), "run_mode": run_mode, "source_run_ids": source_runs}
 
     # ---- Part A: terrain columns ------------------------------------------------------
     cells = _cells(a.cells)
@@ -165,16 +181,24 @@ def main(argv=None) -> dict:
 
         # terrain_columns.parquet is not published: the terrain columns are part of gold/master/master_table
         # (build_master.py, SCHEMA 3.1). Here they only feed the QA and the preview.
+        # each run folder holds its data files, product.json and qa_report.json (repo convention)
         groups = {
-            "hydro/flow_paths": ["flow_paths.parquet", "flow_paths_4326.geojson", "product_flow_paths.json"],
-            "hydro/outlets": ["outlets.parquet", "product_outlets.json"],
+            "hydro/flow_paths": ("flow_paths", ["flow_paths.parquet", "flow_paths_4326.geojson"]),
+            "hydro/outlets": ("outlets", ["outlets.parquet"]),
         }
+        assert qa["terrain"]["status"] == "PASS" and qa["flow_paths"]["status"] == "PASS", "QA not PASS"
         qa["published"] = {}
-        for product, names in groups.items():
-            fs = [out / n for n in names if (out / n).exists()]
-            if fs:
-                m = lake.publish("gold", product, fs + [qpath], owner="m3", extra={"source_run_ids": source_runs})
-                qa["published"][product] = m["prefix"]
+        for product, (name, names) in groups.items():
+            stage = out / "publish" / name
+            stage.mkdir(parents=True, exist_ok=True)
+            for n in names:
+                shutil.copy2(out / n, stage / n)
+            shutil.copy2(out / f"product_{name}.json", stage / "product.json")
+            shutil.copy2(qpath, stage / "qa_report.json")
+            fs = [stage / n for n in names + ["product.json", "qa_report.json"]]
+            m = lake.publish("gold", product, fs, owner="M3", run_mode=run_mode,
+                             extra={"source_run_ids": source_runs, "processing_version": PROCESSING_VERSION})
+            qa["published"][product] = m["prefix"]
         qpath.write_text(json.dumps(qa, indent=2, default=str))
     print(json.dumps(qa, indent=2, default=str))
     return qa
