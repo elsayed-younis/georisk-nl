@@ -221,13 +221,23 @@
           version: 8,
           sources: {
             osm: {
-              type: "raster",
+              type:"raster",
               tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
               tileSize: 256,
               attribution: "&copy; OpenStreetMap"
             }
           },
-          layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-opacity": 0.45 } }]
+          layers: [{
+            id: "osm",
+            type: "raster",
+            source: "osm",
+            paint: {
+              "raster-opacity": 0.6,
+              "raster-saturation": -0.85,
+              "raster-brightness-max": 0.45,
+              "raster-contrast": 0.2
+            }
+          }]
         },
         center: [5.1214, 52.0907],
         zoom: 11.5
@@ -238,6 +248,7 @@
 
       map.on("load", () => {
         map.resize();
+        map.setLight({ anchor: "viewport", color: "#ffffff", intensity: 0.55, position: [1.5, 180, 45] });
         map.addSource("cells-src", { type: "vector", url: `pmtiles://${API_BASE}/tiles/cells.pmtiles` });
         map.addSource("buildings-src", { type: "vector", url: `pmtiles://${API_BASE}/tiles/buildings.pmtiles` });
 
@@ -269,15 +280,22 @@
 
         map.addLayer({
           id: "buildings-fill",
-          type: "fill",
+          type: "fill-extrusion",
           source: "buildings-src",
           "source-layer": "buildings",
           minzoom: 12,
           layout: { visibility: "none" },
           paint: {
-            "fill-color": "#0f172a",
-            "fill-opacity": 0.7,
-            "fill-outline-color": "#e2e8f0"
+            "fill-extrusion-color": [
+              "interpolate", ["linear"],
+              ["+", 6, ["*", ["coalesce", ["get", "livability_score"], 0.5], 16]],
+              6, "#64748b",
+              14, "#cbd5e1",
+              22, "#f8fafc"
+            ],
+            "fill-extrusion-height": ["+", 6, ["*", ["coalesce", ["get", "livability_score"], 0.5], 16]],
+            "fill-extrusion-base": 0,
+            "fill-extrusion-opacity": 0.9
           }
         });
 
@@ -285,8 +303,20 @@
           const props = e.features?.[0]?.properties;
           if (props?.h3_id) openCellDetail(props.h3_id, e.lngLat);
         });
-        map.on("mouseenter", "cells-fill", () => map.getCanvas().style.cursor = "pointer");
-        map.on("mouseleave", "cells-fill", () => map.getCanvas().style.cursor = "");
+        const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12 });
+        map.on("mousemove", "cells-fill", (e) => {
+          map.getCanvas().style.cursor = "pointer";
+          const p = e.features?.[0]?.properties;
+          if (!p) return;
+          hoverPopup
+            .setLngLat(e.lngLat)
+            .setHTML(`<strong>${p.h3_id}</strong><br>Class: ${p.risk_class} | Score: ${fmt(p.livability_score)}`)
+            .addTo(map);
+        });
+        map.on("mouseleave", "cells-fill", () => {
+          map.getCanvas().style.cursor = "";
+          hoverPopup.remove();
+        });
 
         updateDashboard();
       });
@@ -465,6 +495,11 @@
           document.querySelectorAll(".nav-btn[data-page]").forEach(b => b.classList.remove("active"));
           btn.classList.add("active");
           CURRENT_PAGE = btn.dataset.page;
+          if (CURRENT_PAGE === "vector") {
+            map.easeTo({ pitch: 55, bearing: -18, zoom: Math.max(map.getZoom(), 14.2), duration: 700 });
+          } else {
+            map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
+          }
           document.getElementById("ctrl-color-by").style.display = CURRENT_PAGE === "overview" ? "" : "none";
           document.getElementById("ctrl-buildings").style.display = CURRENT_PAGE === "vector" ? "" : "none";
           document.getElementById("ctrl-raster").style.display = CURRENT_PAGE === "raster" ? "" : "none";
