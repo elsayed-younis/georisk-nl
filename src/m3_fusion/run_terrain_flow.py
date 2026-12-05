@@ -1,7 +1,7 @@
 """Build the terrain columns + water flow paths for a set of H3 cells.
 
 Outputs (in --out):
-    terrain_columns.parquet      new master_table columns (join on h3_id)
+    terrain_columns.parquet      master_table terrain columns for these cells (QA + preview, not published)
     flow_paths.parquet           GeoParquet, EPSG:28992   -> gold/hydro/flow_paths
     flow_paths_4326.geojson      same, EPSG:4326, for M5 / MapLibre / deck.gl
     outlets.parquet              GeoParquet, EPSG:28992   -> gold/hydro/outlets
@@ -163,8 +163,9 @@ def main(argv=None) -> dict:
     if a.publish:
         from src.common import lake
 
+        # terrain_columns.parquet is not published: the terrain columns are part of gold/master/master_table
+        # (build_master.py, SCHEMA 3.1). Here they only feed the QA and the preview.
         groups = {
-            "master/terrain_columns": ["terrain_columns.parquet", "product_terrain_columns.json"],
             "hydro/flow_paths": ["flow_paths.parquet", "flow_paths_4326.geojson", "product_flow_paths.json"],
             "hydro/outlets": ["outlets.parquet", "product_outlets.json"],
         }

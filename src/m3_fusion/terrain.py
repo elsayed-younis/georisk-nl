@@ -22,10 +22,10 @@ from rasterio.windows import bounds as window_bounds
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import build_master as bm  # noqa: E402
-import zonal  # noqa: E402
-from m3_utils import RES as H3_RES  # noqa: E402
-from m3_utils import TILE_RES, cells_gdf  # noqa: E402
+import build_master as bm
+import zonal
+from m3_utils import RES as H3_RES
+from m3_utils import TILE_RES, cells_gdf
 
 NODATA = -9999.0
 DEM_KEY = bm.DEM_KEY
@@ -74,7 +74,7 @@ def terrain_stats_tiled(dem: np.ndarray, transform: Affine, cells: Iterable[str]
         win = zonal.pixel_window(transform, w, h, tuple(cells_gdf(tile_cells).total_bounds))
         r0, c0 = int(win.row_off), int(win.col_off)
         sub = dem[r0:r0 + int(win.height), c0:c0 + int(win.width)]
-        left, bottom, right, top = window_bounds(win, transform)
+        left, _, _, top = window_bounds(win, transform)
         sub_tr = Affine(transform.a, 0, left, 0, transform.e, top)
         parts.append(terrain_stats(sub, sub_tr, tile_cells, nodata=nodata))
     return pd.concat(parts, ignore_index=True).sort_values("h3_id").reset_index(drop=True)

@@ -7,6 +7,7 @@ import pytest
 from rasterio import features
 from rasterio.transform import from_origin
 
+from src.m3_fusion.m3_utils import cells_gdf
 from src.m3_fusion.terrain import (
     NODATA,
     build_terrain_columns,
@@ -14,7 +15,6 @@ from src.m3_fusion.terrain import (
     terrain_stats,
     terrain_stats_tiled,
 )
-from src.m3_fusion.m3_utils import cells_gdf
 
 CENTER = h3.latlng_to_cell(52.0907, 5.1214, 9)
 
