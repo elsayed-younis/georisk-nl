@@ -5,6 +5,8 @@ Builds one offline HTML file that shows the M3 terrain and water flow outputs to
 - **Terrain:** a lit 3D terrain block with a 4K (6 m) shaded texture, with public green and water tinted in, and the stream network drawn with width by Strahler order and animated drops.
 - **H3 cells:** coloured by any M4 indicator (all 19, plus the livability score, flood screening score and risk class) or by ground elevation. Cell height follows the terrain or the selected value.
 - **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
+- **Ground photo:** PDOK Luchtfoto 2025 (CC BY 4.0) at 3 m as the terrain texture, lit by the relief; the
+  `Ground` button switches back to the elevation colours (`--aerial`, desktop default).
 - **Buildings:** 3D BAG footprints (≥ 30 m²) at their real height on the exaggerated ground (`--buildings`, desktop).
 - **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
 - **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.
@@ -37,7 +39,7 @@ python tools/preview/build_preview.py \
   --out data/m3/preview/m3_flow_preview.html \
   --livability <m4 run>/final_livability_table.parquet --livability-run-id <m4 run_id> \
   --master-table <master_table.parquet> --services <services.parquet> --green <green_public.parquet> \
-  --buildings <buildings.parquet>
+  --buildings <buildings.parquet> --aerial <luchtfoto.tif>
 ```
 
 Risk colours and thresholds come from the M4 `product.json` (`risk_class_colors`), not from this tool.
@@ -73,3 +75,12 @@ Hex height is `dem_mean_m` from the master table; colour is `dem_mean_m` or the 
 population (`pop_total_value` NULL) is counted apart in the drop summary, not as 0. The animated hex flow follows the D8 reaches through
 the res-9 cells they cross. `downstream_h3_id` (lowest neighbour by `dem_min_m`, the master_table contract) is shown
 in the tooltip. It isn't drawn, because on dead-flat polders it converges on hex-level sinks and draws "stars".
+
+## Aerial photo
+
+```bash
+python tools/preview/fetch_luchtfoto.py --like <dtm.tif> --out data/m3/preview/data/luchtfoto
+```
+
+Downloads the PDOK Luchtfoto WMS (`2025_ortho25`, open data, CC BY 4.0) over the DTM bounds at 2 m into one GeoTIFF
+(~47 MB, 42 requests) with a `_source.json`. `data/` is gitignored. With `--aerial` the preview grows to ~43 MB.

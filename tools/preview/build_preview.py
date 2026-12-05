@@ -28,7 +28,7 @@ import rasterio
 from PIL import Image
 from rasterio import features
 from rasterio.warp import Resampling, calculate_default_transform, reproject
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, zoom
 from shapely.geometry import LineString
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,6 +36,7 @@ sys.path.insert(0, str(ROOT))
 from src.m3_fusion.hydro import fill_holes
 
 TEX_M = 6.0              # texture pixel, metres (square on the ground; the DTM is 5 m)
+AERIAL_K = 2              # aerial photo texture is this many times finer than the relief texture (3 m, 8K)
 TEX_MAX = 4096           # longest texture side: 4K, and the WebGL texture limit every phone supports
 MESH_MAX = 1400          # mesh grid cells along the long side (~17 m on the golden DTM; desktop target)
 PALETTE = [              # polders (0..0.8): deep olive -> moss -> sage -> khaki; ridge (0.8..1): heath -> sand
@@ -58,6 +59,7 @@ def args():
     ap.add_argument("--services", help="M1 silver/vector/services (points: school, grocery, pharmacy, hospital, ...)")
     ap.add_argument("--buildings", help="M1 silver/vector/buildings (3D BAG footprints + height_m): 3D buildings")
     ap.add_argument("--min-building-m2", type=float, default=30.0, help="skip smaller footprints (sheds)")
+    ap.add_argument("--aerial", help="RGB GeoTIFF from fetch_luchtfoto.py (PDOK Luchtfoto, CC BY 4.0): photo ground")
     ap.add_argument("--green", help="M1 silver/vector/green_public (polygons), tinted into the terrain texture")
     return ap.parse_args()
 
@@ -85,10 +87,10 @@ def source_run(path: str | None) -> str | None:
     return json.loads(f.read_text()).get("run_id") if f.exists() else None
 
 
-def jpg_b64(a, quality=90):
+def jpg_b64(a, quality=90, subsampling=0):
     """Shaded relief is photo-like: JPEG is ~5x smaller than PNG at this size with no visible loss."""
     buf = io.BytesIO()
-    Image.fromarray(a).save(buf, "JPEG", quality=quality, subsampling=0, optimize=True)
+    Image.fromarray(a).save(buf, "JPEG", quality=quality, subsampling=subsampling, optimize=True)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
@@ -240,6 +242,24 @@ def main():
                                 transform=dst_tr, fill=0).astype(bool)
         tex[wm] = tex[wm] * 0.35 + np.array([46, 92, 110]) * 0.65
     tex = np.clip(tex, 0, 255).astype("uint8")
+    tex_a = None
+    if a.aerial:
+        # aerial photo on the same grid, AERIAL_K times finer, so both textures share the mesh uv (wall rows scale too)
+        k = AERIAL_K
+        ah, aw = dh * k, dw * k
+        a_tr = dst_tr * dst_tr.scale(1 / k, 1 / k)
+        with rasterio.open(a.aerial) as s:
+            photo = np.zeros((3, ah, aw), "uint8")
+            reproject(s.read(), photo, src_transform=s.transform, src_crs=s.crs, dst_transform=a_tr,
+                      dst_crs="EPSG:4326", resampling=Resampling.lanczos if s.res[0] * 1.2 > TEX_M / k
+                      else Resampling.average)
+        # a little relief shading on top: the photo is flat-lit, the mesh needs the slopes to read
+        lit = zoom(0.72 + 0.46 * hs, k, order=1)[..., None]
+        px = np.clip(photo.transpose(1, 2, 0).astype("float32") * lit * 1.06, 0, 255).astype("uint8")
+        del photo, lit
+        tex_a = jpg_b64(np.vstack([px, np.tile(np.array([[[24, 33, 29]]], "uint8"), (2 * k, aw, 1))]),
+                        quality=84, subsampling=2)
+        del px
     # one extra row at the bottom: the colour of the block's side walls (uv v = 1)
     tex = np.vstack([tex, np.tile(np.array([[[24, 33, 29]]], "uint8"), (2, dw, 1))])
 
@@ -411,11 +431,15 @@ def main():
     sources = {"flow_paths": "M3 gold/hydro/flow_paths (local run)", "dtm": "AHN DTM 5 m",
                "m4": a.livability_run_id or None, "master_table": source_run(a.master_table),
                "services": source_run(a.services), "green_public": source_run(a.green)}
+    if a.aerial:
+        aj = Path(a.aerial).parent / "_source.json"
+        lay = json.loads(aj.read_text()).get("layer") if aj.exists() else None
+        sources["aerial"] = f"PDOK Luchtfoto {lay or ''} (Beeldmateriaal Nederland, CC BY 4.0)"
 
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
-        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": jpg_b64(tex),
+        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": jpg_b64(tex), "texA": tex_a,
         # grid: int16 centimetres, little endian
         "texRows": dh, "grid": base64.b64encode(np.round(grid * 100).astype("<i2").tobytes()).decode(), "gw": gw, "gh": gh,
         "gbounds": [west, g_s, g_e, north], "paths": paths, "dmax": dmax, "hexes": hexes,
