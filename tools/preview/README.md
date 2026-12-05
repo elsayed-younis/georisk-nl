@@ -112,4 +112,28 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
   three phases at 4K (overview, city orbit, follow flight). `BENCH_UNCAPPED=1` lifts the 60 fps cap. Headless numbers
   are for comparing two builds, not for absolute frame rates.
 - **In a real browser:** open the file with `#fps` for a frame-rate readout.
+- **Idle:** the render loop runs only while something moves (water playing with its overlay on, a follow flight) and
+  the tab is visible. Paused or hidden, nothing is drawn until the camera or a control changes.
+
+## Filters, analytics and sharing
+
+- **One filter state** (`filterState`: risk classes, a value range, an h3_id prefix) is shared by the legend and the
+  Analytics drawer. Cells that do not pass are dimmed to 12 %, not removed.
+- **Legend:** with the risk class shown, click a class to filter; the pill shows the count and `Clear filter` resets.
+- **Analytics drawer (tool bar):** impact of the passing cells (cells, residents, buildings), a histogram with a two-handle
+  range for the active indicator (for the risk class: the livability score behind it), the top 10 cells worst first
+  (ties: residents, then h3_id, with a tie note), a search by h3_id prefix, and a CSV export of the passing cells.
+  A missing value is never 0: a range leaves such cells out and the CSV keeps the field empty.
+- **H3 opacity (Overlays):** below 100 % the cells are a film over the ground photo and the buildings. At 100 %, or
+  with `Height: value`, they are the plain columns on the dark backdrop.
+- **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a
+  grey ramp get a ramp of their domain instead, with a note in the legend; the embedded data is not changed.
+- **Keys:** `R` reset the camera, `Space` play/pause, `2` / `3` the view, `Esc` close the inspector and stop a flight.
+- **Link:** the view, indicator, 2D/3D and selected cell are kept in the URL hash
+  (`#view=hex&ind=flood_domain_score&dim=2d&cell=<h3_id>`). Dev switches stay bare words in front: `#fps`, `#pdb`,
+  `#failbld` (forces the buildings decode to fail).
+- **Failures:** without WebGL, or when the context is lost, an overlay explains it and the panels keep working. If the
+  buildings fail to decode, the overlay row says so instead of showing a count.
+- **Smoke test:** `NODE_PATH=data/m3/preview/node/node_modules node tools/preview/smoke.js <preview.html | url> [shots dir]`
+  runs every control in headless Chrome (desktop, phone, live resize, no WebGL, lost context) and exits 1 on a failure.
 - Tried and dropped: buildings split into culled tiles were slower than the single mesh.
