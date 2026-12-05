@@ -94,7 +94,7 @@ def source_run_ids():
         for name in inputs_cfg()[kind]:
             marker = IN / kind / name / "_source.json"
             if marker.exists():
-                out[name] = json.loads(marker.read_text())["run_id"]
+                out[name] = json.loads(marker.read_text(encoding="utf-8"))["run_id"]
     return out
 
 

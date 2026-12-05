@@ -43,7 +43,7 @@ def main():
         if sha256(dest) != expected[name]:
             raise SystemExit(f"{prefix}{name}: checksum mismatch")
     (dest_dir / "_source.json").write_text(json.dumps(
-        {"run_id": cfg["run_id"], "prefix": f"gold/{prefix}", "run_mode": mode}, indent=2))
+        {"run_id": cfg["run_id"], "prefix": f"gold/{prefix}", "run_mode": mode}, indent=2), encoding="utf-8")
     print("lake  gold/" + prefix, "->", dest_dir.relative_to(ROOT))
 
 

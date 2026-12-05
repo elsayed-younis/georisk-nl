@@ -411,7 +411,7 @@ def run_tiles(inp, cells, universe, run_ids, work=None, log=print, qa=None):
         key = _tile_key(t, cells_t, run_ids, inp.get("unavailable"))
         f_tab, f_map, f_key = (Path(work) / f"{t}{ext}" for ext in (".parquet", ".bmap.parquet", ".json")) \
             if work is not None else (None, None, None)
-        if f_key is not None and f_key.exists() and json.loads(f_key.read_text()).get("key") == key:
+        if f_key is not None and f_key.exists() and json.loads(f_key.read_text(encoding="utf-8")).get("key") == key:
             df, bmap = pd.read_parquet(f_tab), pd.read_parquet(f_map)
             how = "cached"
         else:

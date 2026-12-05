@@ -29,9 +29,9 @@ def test_sample_universe_is_the_published_golden_tile():
 
 
 def test_paths_per_mode():
-    r = _in_mode("sample", "import m3_utils as u; print(u.DATA.relative_to(u.ROOT))")
+    r = _in_mode("sample", "import m3_utils as u; print(u.DATA.relative_to(u.ROOT).as_posix())")
     assert r.stdout.strip() == "data/m3"
-    r = _in_mode("prod", "import m3_utils as u; print(u.DATA.relative_to(u.ROOT))")
+    r = _in_mode("prod", "import m3_utils as u; print(u.DATA.relative_to(u.ROOT).as_posix())")
     assert r.stdout.strip() == "data/m3/prod"
 
 

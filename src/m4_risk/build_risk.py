@@ -26,8 +26,8 @@ def main():
     in_dir, out_dir, _ = paths(mode)
     src_dir = in_dir / "master_table"
     master = pd.read_parquet(src_dir / "master_table.parquet")
-    master_meta = json.loads((src_dir / "product.json").read_text())
-    source = json.loads((src_dir / "_source.json").read_text())
+    master_meta = json.loads((src_dir / "product.json").read_text(encoding="utf-8"))
+    source = json.loads((src_dir / "_source.json").read_text(encoding="utf-8"))
     if source.get("run_mode", mode) != mode:
         raise SystemExit(f"input was fetched in {source['run_mode']} mode, RUN_MODE={mode}: refetch")
 
