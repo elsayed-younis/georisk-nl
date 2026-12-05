@@ -101,7 +101,8 @@ def main():
     inside = np.isfinite(d4)
     west, north = dst_tr.c, dst_tr.f
     east, south = west + dw * dst_tr.a, north + dh * dst_tr.e
-    zlo, zhi = (float(np.nanpercentile(d4, q)) for q in (0.5, 99.9))
+    # colour stretch on the bulk of the tile (p0.5..p98): Utrecht is mostly 0..5 m NAP, the ridge in the east saturates
+    zlo, zhi = (float(np.nanpercentile(d4, q)) for q in (0.5, 98))
     d4 = np.where(inside, np.clip(d4, zlo - 2, zhi + 5), zlo)
     lat0 = (north + south) / 2
     mx, my = 111320 * np.cos(np.radians(lat0)), 110574.0

@@ -128,7 +128,7 @@ const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false
 const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
 const LON0 = (W + E) / 2, LAT0 = (S + N) / 2;
 const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
-const BASE = D.zmin - 4;
+const BASE = D.zmin - 18;        // slab thickness: ~360 m at x20, visible like the reference blocks
 
 // ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
 const MESH = (() => {
@@ -220,8 +220,8 @@ function layers() {
 
 // ---- view ---------------------------------------------------------------------------------------------------------
 const narrow = window.innerWidth < 720;
-const V3 = {pitch: 55, bearing: -20, latOff: narrow ? 0.022 : 0.03};
-let VS = {longitude: LON0 + (narrow ? 0 : -0.01), latitude: LAT0 - V3.latOff, zoom: narrow ? 9.75 : 11.1,
+const V3 = {pitch: 55, bearing: narrow ? -8 : -20, latOff: narrow ? 0.022 : 0.03};
+let VS = {longitude: LON0 + (narrow ? 0 : -0.01), latitude: LAT0 - V3.latOff, zoom: narrow ? 9.35 : 11.1,
           pitch: V3.pitch, bearing: V3.bearing, maxPitch: 80, minZoom: 8, maxZoom: 16};
 const lighting = new LightingEffect({
   ambient: new AmbientLight({color: [255, 255, 255], intensity: 1.0}),
@@ -258,7 +258,7 @@ seg('mode', 'mode');
 seg('dim', 'dim', () => {
   const is3d = state.dim === '3d';
   VS = {...VS, pitch: is3d ? V3.pitch : 0, bearing: is3d ? V3.bearing : 0, latitude: LAT0 - (is3d ? V3.latOff : 0),
-        longitude: LON0, zoom: is3d ? (narrow ? 9.75 : 11.1) : (narrow ? 9.3 : 10.6), transitionDuration: 700,
+        longitude: LON0, zoom: is3d ? (narrow ? 9.35 : 11.1) : (narrow ? 9.3 : 10.6), transitionDuration: 700,
         transitionInterpolator: new LinearInterpolator(['pitch', 'bearing', 'latitude', 'longitude', 'zoom'])};
   dk.setProps({viewState: VS});
 });
