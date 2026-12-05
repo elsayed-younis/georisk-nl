@@ -43,37 +43,78 @@ def check_raster(path, vmin=None, vmax=None, dtype="float32", nodata=NODATA, all
     """Validate a delivered raster against the contract. Raises AssertionError on failure.
 
     allowed: optional set of allowed values (for categorical masks, nodata included).
+    Uses strip-wise scanning when pixel count >= 100M so prod 5m/10m COGs never OOM.
     """
+    from rasterio.windows import Window
+
     path = Path(path)
-    ok, errors, warnings = cog_validate(str(path))
+    ok, errors, _ = cog_validate(str(path))
     assert ok, f"{path.name}: not a valid COG: {errors}"
     with rasterio.open(path) as ds:
         assert ds.crs is not None and ds.crs.to_epsg() == 28992, f"{path.name}: CRS must be EPSG:28992"
         assert ds.dtypes[0] == dtype, f"{path.name}: dtype must be {dtype}, got {ds.dtypes[0]}"
         assert ds.nodata == nodata, f"{path.name}: nodata must be {nodata}, got {ds.nodata}"
-        raw = ds.read(1)
-        arr = ds.read(1, masked=True)
         res = ds.res
         bounds = tuple(ds.bounds)
         shape = ds.shape
-    assert arr.count() > 0, f"{path.name}: no valid pixels"
-    if allowed is not None:
-        extra = set(np.unique(raw).tolist()) - set(allowed)
-        assert not extra, f"{path.name}: unexpected values {sorted(extra)}"
-    vals = arr.compressed()
-    stats = {
-        "file": path.name,
-        "shape": shape,
-        "res_m": res,
-        "bounds": bounds,
-        "valid_pct": round(100.0 * arr.count() / arr.size, 2),
-        "min": float(vals.min()),
-        "max": float(vals.max()),
-        "mean": float(vals.mean()),
-        "p1": float(np.percentile(vals, 1)),
-        "p99": float(np.percentile(vals, 99)),
-        "cog_valid": True,
-    }
+        total_px = ds.height * ds.width
+
+        if total_px < 100_000_000:
+            raw = ds.read(1)
+            arr = ds.read(1, masked=True)
+            assert arr.count() > 0, f"{path.name}: no valid pixels"
+            if allowed is not None:
+                extra = set(np.unique(raw).tolist()) - set(allowed)
+                assert not extra, f"{path.name}: unexpected values {sorted(extra)}"
+            vals = arr.compressed()
+            stats = {
+                "file": path.name,
+                "shape": shape,
+                "res_m": res,
+                "bounds": bounds,
+                "valid_pct": round(100.0 * arr.count() / arr.size, 2),
+                "min": float(vals.min()),
+                "max": float(vals.max()),
+                "mean": float(vals.mean()),
+                "p1": float(np.percentile(vals, 1)),
+                "p99": float(np.percentile(vals, 99)),
+                "cog_valid": True,
+            }
+        else:
+            valid_px = 0
+            lo, hi, total_sum = np.inf, -np.inf, 0.0
+            samples = []
+            allowed_set = set(allowed) if allowed is not None else None
+            for r0 in range(0, ds.height, 1024):
+                h = min(1024, ds.height - r0)
+                raw = ds.read(1, window=Window(0, r0, ds.width, h))
+                if allowed_set is not None:
+                    extra = set(np.unique(raw).tolist()) - allowed_set
+                    assert not extra, f"{path.name}: unexpected values {sorted(extra)}"
+                valid = (raw != nodata) & np.isfinite(raw) if np.issubdtype(raw.dtype, np.floating) else (raw != nodata)
+                cnt = int(valid.sum())
+                if cnt:
+                    v = raw[valid].astype("float64")
+                    valid_px += cnt
+                    lo = min(lo, float(v.min()))
+                    hi = max(hi, float(v.max()))
+                    total_sum += float(v.sum())
+                    samples.append(v[::max(1, v.size // 4096)])
+            assert valid_px > 0, f"{path.name}: no valid pixels"
+            samp = np.concatenate(samples)
+            stats = {
+                "file": path.name,
+                "shape": shape,
+                "res_m": res,
+                "bounds": bounds,
+                "valid_pct": round(100.0 * valid_px / total_px, 2),
+                "min": float(lo),
+                "max": float(hi),
+                "mean": float(total_sum / valid_px),
+                "p1": float(np.percentile(samp, 1)),
+                "p99": float(np.percentile(samp, 99)),
+                "cog_valid": True,
+            }
     if vmin is not None:
         assert stats["min"] >= vmin, f"{path.name}: min {stats['min']} < {vmin}"
     if vmax is not None:
