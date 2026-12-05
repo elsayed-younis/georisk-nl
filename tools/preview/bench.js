@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
   p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 200)); });
   p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
   const t0 = Date.now();
-  await p.goto('file://' + file);
+  await p.goto(/^https?:/.test(file) ? file : 'file://' + file);
   await p.waitForFunction(() => window.__bldReady !== undefined, null, { timeout: 60000 });
   const loadMs = Date.now() - t0;
   await p.waitForTimeout(3000);

@@ -22,9 +22,10 @@ import numpy as np
 import rasterio
 from PIL import Image
 from rasterio.transform import from_origin
+from rasterio.windows import Window
 
 WMS = "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0"
-TILE_PX = 2000  # service MaxWidth/MaxHeight is 2500
+TILE_PX = 2048  # service MaxWidth/MaxHeight is 2500; a multiple of the GeoTIFF block, so each block is written once
 
 
 def get_tile(layer: str, bbox: tuple[float, float, float, float], w: int, h: int, tries: int = 5) -> np.ndarray:
@@ -61,22 +62,22 @@ def main(argv=None) -> None:
     W, H = math.ceil((right - left) / a.res), math.ceil((top - bottom) / a.res)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    mosaic = np.zeros((H, W, 3), np.uint8)
     nx, ny = math.ceil(W / TILE_PX), math.ceil(H / TILE_PX)
-    print(f"{W}x{H} px at {a.res} m, {nx * ny} tiles, layer {a.layer}")
-    for j in range(ny):
-        for i in range(nx):
-            c0, r0 = i * TILE_PX, j * TILE_PX
-            w, h = min(TILE_PX, W - c0), min(TILE_PX, H - r0)
-            x0, y1 = left + c0 * a.res, top - r0 * a.res
-            mosaic[r0:r0 + h, c0:c0 + w] = get_tile(a.layer, (x0, y1 - h * a.res, x0 + w * a.res, y1), w, h)
-            print(f"  tile {j * nx + i + 1}/{nx * ny}")
+    print(f"{W}x{H} px at {a.res} m, {nx * ny} tiles, layer {a.layer}", flush=True)
     tif = out / f"luchtfoto_{a.layer}_{a.res:g}m.tif"
+    # written tile by tile, so a fine mosaic (gigapixels) never has to fit in memory
     with rasterio.open(tif, "w", driver="GTiff", width=W, height=H, count=3, dtype="uint8", crs="EPSG:28992",
                        transform=from_origin(left, top, a.res, a.res), compress="JPEG", jpeg_quality=92,
-                       tiled=True, photometric="YCBCR") as d:
-        d.write(mosaic.transpose(2, 0, 1))
-    (out / "_source.json").write_text(json.dumps({
+                       tiled=True, blockxsize=512, blockysize=512, photometric="YCBCR", BIGTIFF="IF_SAFER") as d:
+        for j in range(ny):
+            for i in range(nx):
+                c0, r0 = i * TILE_PX, j * TILE_PX
+                w, h = min(TILE_PX, W - c0), min(TILE_PX, H - r0)
+                x0, y1 = left + c0 * a.res, top - r0 * a.res
+                px = get_tile(a.layer, (x0, y1 - h * a.res, x0 + w * a.res, y1), w, h)
+                d.write(px.transpose(2, 0, 1), window=Window(c0, r0, w, h))
+                print(f"  tile {j * nx + i + 1}/{nx * ny}", flush=True)
+    (out / f"_source_{a.res:g}m.json").write_text(json.dumps({
         "source": "PDOK Luchtfoto RGB (Beeldmateriaal Nederland)", "service": WMS, "layer": a.layer,
         "license": "CC BY 4.0", "res_m": a.res, "bounds_28992": [left, bottom, right, top],
         "retrieved_at": datetime.now(UTC).isoformat(), "file": tif.name}, indent=2))

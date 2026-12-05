@@ -36,6 +36,8 @@ sys.path.insert(0, str(ROOT))
 from src.m3_fusion.hydro import fill_holes
 
 TEX_M = 6.0              # texture pixel, metres (square on the ground; the DTM is 5 m)
+CHUNKS = 8                # --tiles-out: CHUNKS x CHUNKS terrain chunks, each with its own texture pyramid
+CHUNK_LODS = (512, 1024, 2048, 4096)   # texture sizes per chunk; 4096 over ~3 km is ~0.75 m
 AERIAL_K = 2              # aerial photo texture is this many times finer than the relief texture (3 m, 8K)
 TEX_MAX = 4096           # longest texture side: 4K, and the WebGL texture limit every phone supports
 MESH_MAX = 1400          # mesh grid cells along the long side (~17 m on the golden DTM; desktop target)
@@ -60,6 +62,8 @@ def args():
     ap.add_argument("--buildings", help="M1 silver/vector/buildings (3D BAG footprints + height_m): 3D buildings")
     ap.add_argument("--min-building-m2", type=float, default=30.0, help="skip smaller footprints (sheds)")
     ap.add_argument("--aerial", help="RGB GeoTIFF from fetch_luchtfoto.py (PDOK Luchtfoto, CC BY 4.0): photo ground")
+    ap.add_argument("--tiles-out", help="write the aerial photo as on-demand chunk textures here (a folder next to --out) "
+                                        "instead of embedding it; the page then needs tools/preview/serve.py")
     ap.add_argument("--green", help="M1 silver/vector/green_public (polygons), tinted into the terrain texture")
     return ap.parse_args()
 
@@ -123,6 +127,38 @@ def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
     return out, int(cut.sum())
 
 
+def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr) -> dict:
+    """Aerial photo as CHUNKS x CHUNKS textures over the mesh extent, each at every size in CHUNK_LODS.
+
+    The page draws the terrain as the same chunks and loads, per chunk, the size its place on screen needs. The
+    photo is lit by the relief shading (lit), like the embedded texture. Files: <out>/<size>/<col>_<row>.jpg.
+    """
+    west, south, east, north = bounds
+    full = CHUNK_LODS[-1]
+    cw, ch = (east - west) / CHUNKS, (north - south) / CHUNKS
+    for size in CHUNK_LODS:
+        (out / str(size)).mkdir(parents=True, exist_ok=True)
+    total = 0
+    with rasterio.open(aerial) as s:
+        for cy, cx in itertools.product(range(CHUNKS), repeat=2):
+            tr = rasterio.transform.from_origin(west + cx * cw, north - cy * ch, cw / full, ch / full)
+            px = np.zeros((3, full, full), "uint8")
+            reproject(rasterio.band(s, [1, 2, 3]), px, dst_transform=tr, dst_crs="EPSG:4326",
+                      resampling=Resampling.bilinear)
+            shade = np.ones((full, full), "float32")
+            reproject(lit.astype("float32"), shade, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
+                      dst_crs="EPSG:4326", resampling=Resampling.bilinear)
+            img = Image.fromarray(np.clip(px.transpose(1, 2, 0) * (shade[..., None] * 1.06), 0, 255).astype("uint8"))
+            for size in CHUNK_LODS:
+                f = out / str(size) / f"{cx}_{cy}.jpg"
+                (img if size == full else img.resize((size, size), Image.LANCZOS)).save(
+                    f, "JPEG", quality=86, subsampling=2, optimize=True)
+                total += f.stat().st_size
+            print(f"  chunk {cy * CHUNKS + cx + 1}/{CHUNKS * CHUNKS}", flush=True)
+    print(f"chunk textures: {CHUNKS}x{CHUNKS} x {CHUNK_LODS}, {total / 1e6:.0f} MB in {out}")
+    return {"k": CHUNKS, "lods": list(CHUNK_LODS), "bounds": [west, south, east, north]}
+
+
 def tint(t):
     stops = np.array([s for s, _ in PALETTE])
     cols = np.array([c for _, c in PALETTE], float)
@@ -159,7 +195,9 @@ def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None
     if aerial:
         with rasterio.open(aerial) as s:
             assert s.crs == bd.crs, "aerial photo and buildings must share a CRS"
-            img, inv = s.read(), ~s.transform
+            f = max(1, round(2.0 / s.res[0]))           # read at ~2 m: a fine mosaic does not fit in memory
+            img = s.read(out_shape=(3, s.height // f, s.width // f), resampling=Resampling.average)
+            inv = ~(s.transform * s.transform.scale(s.width / img.shape[2], s.height / img.shape[1]))
         inside_pt = shapely.point_on_surface(geoms)
         cf, rf = inv * (shapely.get_x(inside_pt), shapely.get_y(inside_pt))
         acc = np.zeros((3, len(geoms)), "float32")
@@ -284,7 +322,7 @@ def main():
         tex[wm] = tex[wm] * 0.35 + np.array([46, 92, 110]) * 0.65
     tex = np.clip(tex, 0, 255).astype("uint8")
     tex_a = None
-    if a.aerial:
+    if a.aerial and not a.tiles_out:
         # aerial photo on the same grid, AERIAL_K times finer, so both textures share the mesh uv (wall rows scale too)
         k = AERIAL_K
         ah, aw = dh * k, dw * k
@@ -309,6 +347,11 @@ def main():
     grid = (gaussian_filter(d4, step / 2) if step > 1 else d4)[::step, ::step].astype("float32")
     gh, gw = grid.shape
     g_e, g_s = west + (gw - 1) * step * dst_tr.a, north + (gh - 1) * step * dst_tr.e
+
+    tiles = None
+    if a.aerial and a.tiles_out:
+        tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr)
+        tiles["dir"] = Path(a.tiles_out).resolve().relative_to(Path(a.out).resolve().parent).as_posix()
 
     def z_mesh(lon, lat):
         """Bilinear height from the mesh grid itself, so lines sit on the drawn surface, not under it."""
@@ -473,14 +516,14 @@ def main():
                "m4": a.livability_run_id or None, "master_table": source_run(a.master_table),
                "services": source_run(a.services), "green_public": source_run(a.green)}
     if a.aerial:
-        aj = Path(a.aerial).parent / "_source.json"
-        lay = json.loads(aj.read_text()).get("layer") if aj.exists() else None
+        aj = sorted(Path(a.aerial).parent.glob("_source*.json"))
+        lay = json.loads(aj[0].read_text()).get("layer") if aj else None
         sources["aerial"] = f"PDOK Luchtfoto {lay or ''} (Beeldmateriaal Nederland, CC BY 4.0)"
 
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
-        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": jpg_b64(tex), "texA": tex_a,
+        "bounds": [west, south, east, north], "zmin": zlo, "zmax": zhi, "tex": jpg_b64(tex), "texA": tex_a, "tiles": tiles,
         # grid: int16 centimetres, little endian
         "texRows": dh, "grid": base64.b64encode(np.round(grid * 100).astype("<i2").tobytes()).decode(), "gw": gw, "gh": gh,
         "gbounds": [west, g_s, g_e, north], "paths": paths, "dmax": dmax, "hexes": hexes,

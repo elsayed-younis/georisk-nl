@@ -83,11 +83,24 @@ in the tooltip. It isn't drawn, because on dead-flat polders it converges on hex
 ## Aerial photo
 
 ```bash
-python tools/preview/fetch_luchtfoto.py --like <dtm.tif> --out data/m3/preview/data/luchtfoto
+python tools/preview/fetch_luchtfoto.py --like <dtm.tif> --out data/m3/preview/data/luchtfoto [--res 2]
 ```
 
-Downloads the PDOK Luchtfoto WMS (`2025_ortho25`, open data, CC BY 4.0) over the DTM bounds at 2 m into one GeoTIFF
-(~47 MB, 42 requests) with a `_source.json`. `data/` is gitignored. With `--aerial` the preview grows to ~43 MB.
+Downloads the PDOK Luchtfoto WMS (`2025_ortho25`, open data, CC BY 4.0) over the DTM bounds into one GeoTIFF with a
+`_source_<res>m.json`, written tile by tile. 2 m is ~47 MB (42 requests); 0.75 m is 272 requests. `data/` is
+gitignored. There are two ways to use it:
+
+- **One file (`--aerial`):** the photo is embedded at 3 m. The preview is ~44 MB and opens with a double click.
+- **Served, sharp (`--aerial <0.75 m tif> --tiles-out <folder next to --out>`):** the photo is written as 8 x 8 chunk
+  textures in four sizes (512 to 4096 px, 0.75 m at the largest) and the page loads, per chunk, the size its place on
+  screen needs. The HTML stays ~23 MB. It needs http, because a page opened from `file://` may not load other local
+  files into WebGL textures (there it falls back to the elevation colours):
+
+```bash
+python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
+```
+
+  The server binds to 127.0.0.1 only. Any browser works.
 
 ## Performance
 

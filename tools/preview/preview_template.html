@@ -184,11 +184,11 @@
 <script>
 const D = /*__DATA__*/null;
 const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, ScatterplotLayer, LightingEffect, AmbientLight,
-       DirectionalLight, LinearInterpolator} = deck;
+       DirectionalLight, LinearInterpolator, WebMercatorViewport} = deck;
 const [W, S, E, N] = D.bounds;
 const M4 = D.m4, IND = D.ind || {};
 const state = {mode: 'terrain', dim: '3d', ex: 8, run: true, t: 0, ind: M4 ? 'risk_class' : 'elevation',
-               extrude: 'terrain', ground: D.texA && window.innerWidth >= 720 ? 'photo' : 'relief', trace: null, cell: null, ovl: {flow: true, outlets: true, services: false, bld: true}};
+               extrude: 'terrain', ground: (D.texA || (D.tiles && location.protocol !== 'file:')) && window.innerWidth >= 720 ? 'photo' : 'relief', trace: null, cell: null, ovl: {flow: true, outlets: true, services: false, bld: true}};
 const fmt = (x, d = 0) => x == null || Number.isNaN(x) ? '–' :
   Number(x).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
 const $ = id => document.getElementById(id);
@@ -319,7 +319,10 @@ const T_HIT = i => state.trace && !state.trace.miss && state.trace.hit.has(i);
 
 // ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
 const NARROW = window.innerWidth < 720;
-let MGRID = null;
+let MGRID = null, TCH = null, TWALL = null;
+// Ground photo as on-demand chunk textures (build_preview.py --tiles-out). Needs http: a page opened from file://
+// may not put other local files into WebGL textures, so there the elevation colours are used instead.
+const TL = D.tiles && location.protocol !== 'file:' && !NARROW ? D.tiles : null;
 // Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
 // metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
 const ERR = NARROW ? 0.6 : 0.2;
@@ -353,11 +356,13 @@ const MESH = (() => {
     }
     if (e1 > err[mi]) err[mi] = e1;
   }
+  const CH = TL ? M / TL.k : 0;
   const vid = new Int32Array(GS * GS).fill(-1), vx = [], tri = [];
   const V = (x, y) => { const k = y * GS + x; let v = vid[k]; if (v < 0) { v = vid[k] = vx.length; vx.push(k); } return v; };
   const split = (ax, ay, bx, by, cx, cy) => {
     const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
-    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && err[my * GS + mx] > ERR) {
+    // with chunk textures no triangle may cross a chunk border: split until it fits one chunk (CH cells)
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (err[my * GS + mx] > ERR || (CH && Math.max(Math.abs(ax - bx), Math.abs(ay - by)) > CH))) {
       split(cx, cy, ax, ay, mx, my); split(bx, by, cx, cy, mx, my);
     } else {
       const a = V(ax, ay), b = V(bx, by), c = V(cx, cy);                       // counter-clockwise seen from above
@@ -398,6 +403,33 @@ const MESH = (() => {
     idx.set([a, a + 1, b, b, a + 1, b + 1], k); k += 6;
   }
   window.__mesh = {vertices: nTop, triangles: tri.length / 3, full: GW * GH};
+  if (TL) {                                       // the same triangles, grouped per chunk with chunk-local texture uv
+    const K = TL.k, buckets = Array.from({length: K * K}, () => []), loc = new Int32Array(nTop).fill(-1);
+    for (let i = 0; i < tri.length; i += 3) {
+      const a = vx[tri[i]], b = vx[tri[i + 1]], c = vx[tri[i + 2]];
+      const col = ((a % GS) + (b % GS) + (c % GS)) / 3, row = (((a / GS) | 0) + ((b / GS) | 0) + ((c / GS) | 0)) / 3;
+      buckets[Math.min(K - 1, (col / CH) | 0) + K * Math.min(K - 1, (row / CH) | 0)].push(tri[i], tri[i + 1], tri[i + 2]);
+    }
+    TCH = buckets.map((t, ci) => {
+      const cx = ci % K, cy = (ci / K) | 0, ids = [], ix = new Uint32Array(t.length);
+      for (let j = 0; j < t.length; j++) { let l = loc[t[j]]; if (l < 0) { l = loc[t[j]] = ids.length; ids.push(t[j]); } ix[j] = l; }
+      const cp = new Float32Array(ids.length * 3), cn = new Float32Array(ids.length * 3), cu = new Float32Array(ids.length * 2);
+      let zs = 0;
+      ids.forEach((g, l) => {
+        cp.set(pos.subarray(g * 3, g * 3 + 3), l * 3); cn.set(nor.subarray(g * 3, g * 3 + 3), l * 3);
+        const q = vx[g], r = (q / GS) | 0, c = q - r * GS;
+        cu[l * 2] = (c - cx * CH) / CH; cu[l * 2 + 1] = (r - cy * CH) / CH; zs += pos[g * 3 + 2]; loc[g] = -1;
+      });
+      return {cx, cy, box: [lonAt(cx * CH), latAt((cy + 1) * CH), lonAt((cx + 1) * CH), latAt(cy * CH)], zmid: zs / Math.max(ids.length, 1),
+              lod: -1, want: 0, pri: 0, busy: false, img: null,
+              mesh: {attributes: {POSITION: {value: cp, size: 3}, NORMAL: {value: cn, size: 3}, TEXCOORD_0: {value: cu, size: 2}},
+                     indices: {value: ix, size: 1}}};
+    });
+    const nw = ring.length * 2, wi = new Uint32Array(ring.length * 6);
+    for (let j = 0; j < wi.length; j++) wi[j] = idx[tri.length + j] - nTop;
+    TWALL = {attributes: {POSITION: {value: pos.slice(nTop * 3), size: 3}, NORMAL: {value: nor.slice(nTop * 3), size: 3},
+                          TEXCOORD_0: {value: new Float32Array(nw * 2), size: 2}}, indices: {value: wi, size: 1}};
+  }
   return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
           indices: {value: idx, size: 1}};
 })();
@@ -456,7 +488,15 @@ function layers() {
   const e = ex(), L = [];
   USED = new Set();
   if (state.mode === 'terrain') {
-    L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
+    const TMAT = {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]};
+    if (TL && state.ground === 'photo') {
+      TCH.forEach((c, i) => L.push(keep('terrain-' + i, [e, c.lod], () => new SimpleMeshLayer({
+        id: 'terrain-' + i, data: TERRAIN, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+        getColor: c.img ? [255, 255, 255] : [62, 76, 62], material: TMAT,
+        textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))));
+      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, mesh: TWALL, getPosition: d => d.p,
+        getScale: [1, 1, e], getColor: [24, 33, 29], material: TMAT, updateTriggers: {getScale: e}})));
+    } else L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
@@ -575,6 +615,49 @@ function placeBuildings() {                         // z = ground x relief + rea
   BMESH_K++;
   dk.setProps({layers: layers()});
 }
+
+// ---- ground photo on demand: every chunk loads the texture size its place on screen needs --------------------------
+const LODS = {active: 0, last: 0};
+function updateLOD() {
+  if (!TL || state.ground !== 'photo' || state.mode !== 'terrain') return;
+  const cv = dk.getCanvas(), w = cv.clientWidth, h = cv.clientHeight, e = ex();
+  const vp = new WebMercatorViewport({...VS, width: w, height: h});
+  for (const c of TCH) {
+    const [x0, y0, x1, y1] = c.box, z = c.zmid * e;
+    const near = [Math.min(x1, Math.max(x0, VS.longitude)), Math.min(y1, Math.max(y0, VS.latitude))];
+    let ppm = 0;                                    // screen pixels per ground metre, at the chunk's sharpest visible point
+    for (const [x, y] of [near, [(x0 + x1) / 2, (y0 + y1) / 2], [x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+      const a = vp.project([x, y, z]);
+      if (!(a[2] > 0 && a[2] < 1) || a[0] < -0.3 * w || a[0] > 1.3 * w || a[1] < -0.3 * h || a[1] > 1.3 * h) continue;
+      const b = vp.project([x + 60 / MX, y, z]), d = vp.project([x, y + 60 / MY, z]);
+      ppm = Math.max(ppm, Math.hypot(b[0] - a[0], b[1] - a[1]) / 60, Math.hypot(d[0] - a[0], d[1] - a[1]) / 60);
+    }
+    const need = ppm * DPR * 0.85 * (x1 - x0) * MX; // texels wanted across the chunk
+    let want = 0;
+    while (want < TL.lods.length - 1 && TL.lods[want] < need) want++;
+    c.want = want; c.pri = ppm;
+  }
+  pumpLOD();
+}
+function pumpLOD() {
+  const todo = TCH.filter(c => !c.busy && (c.lod < 0 || c.want > c.lod || c.want < c.lod - 1))
+    .sort((a, b) => (a.lod < 0 ? -1 : 0) - (b.lod < 0 ? -1 : 0) || b.pri - a.pri);
+  while (LODS.active < 4 && todo.length) { const c = todo.shift(); loadLOD(c, c.lod < 0 ? 0 : c.want); }
+}
+async function loadLOD(c, l) {
+  c.busy = true; LODS.active++;
+  try {
+    const r = await fetch(`${TL.dir}/${TL.lods[l]}/${c.cx}_${c.cy}.jpg`);
+    if (!r.ok) throw new Error(r.status);
+    const bm = await createImageBitmap(await r.blob()), old = c.img;
+    c.img = bm; c.lod = l;
+    dk.setProps({layers: layers()});
+    if (old && old.close) setTimeout(() => old.close(), 3000);   // deck has uploaded the new one by then
+  } catch (err) { console.error('ground photo', c.cx, c.cy, err); c.lod = Math.max(c.lod, 0); }
+  c.busy = false; LODS.active--;
+  pumpLOD();
+}
+window.__lod = () => TCH && TL.lods.map((s, i) => TCH.filter(c => c.lod === i).length);
 
 // ---- drop water + inspect --------------------------------------------------------------------------------------------
 const SNAP = 600;
@@ -770,7 +853,7 @@ function renderLegend() {
   const k = state.mode === 'terrain' ? (state.ground === 'photo' ? 'photo' : 'elevation') : state.ind;
   let body = '';
   if (k === 'photo') {
-    body = `<div class="note" style="margin-top:0">Aerial photo, 3 m pixels, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
+    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? 'down to 0.75 m pixels as you zoom in' : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
   } else if (k === 'elevation') {
     body = `<div class="ramp" style="background:linear-gradient(90deg,${pal.map(([s, c]) => `rgb(${c}) ${Math.round(Math.pow(s, 1 / 0.55) * 100)}%`).join(',')})"></div>` +
       `<div class="ticks tab"><span>${fmt(D.zmin, 0)}</span><span>${fmt((D.zmin + D.zmax) / 2, 0)}</span><span>${fmt(D.zmax, 0)}+</span></div>`;
@@ -821,7 +904,7 @@ const dk = new Deck({
     if (pk && pk.coordinate) inspect(pk.coordinate[0], pk.coordinate[1]);
   },
   onHover: ({object, layer, x, y, index}) => {
-    if (!object || !layer || layer.id === 'terrain') { tip.style.display = 'none'; return; }
+    if (!object || !layer || layer.id.startsWith('terrain') || layer.id === 'buildings') { tip.style.display = 'none'; return; }
     let h = '';
     if (layer.id === 'hex') {
       const k = state.ind;
@@ -858,7 +941,7 @@ function syncUI() {
   $('follow').textContent = `Follow: ${FLY.on ? 'on' : 'off'}`;
   $('follow').style.display = state.mode === 'terrain' && state.dim === '3d' && !NARROW ? '' : 'none';
   $('ground').textContent = `Ground: ${state.ground === 'photo' ? 'photo' : 'elevation'}`;
-  $('ground').style.display = state.mode === 'terrain' && D.texA ? '' : 'none';
+  $('ground').style.display = state.mode === 'terrain' && (D.texA || TL) ? '' : 'none';
 }
 $('view').addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; state.mode = b.dataset.v; refresh(); });
 $('inds').addEventListener('click', ev => {
@@ -914,12 +997,13 @@ function tick(now) {
   if (HUD) {
     hudN++; hudWorst = Math.max(hudWorst, now - last);
     if (now - hudT >= 1000) {
-      HUD.textContent = `${Math.round(hudN * 1000 / (now - hudT))} fps · worst frame ${Math.round(hudWorst)} ms · ${window.__mesh.triangles.toLocaleString()} terrain triangles`;
+      HUD.textContent = `${Math.round(hudN * 1000 / (now - hudT))} fps · worst frame ${Math.round(hudWorst)} ms · ${window.__mesh.triangles.toLocaleString()} terrain triangles${TL ? ' · photo chunks per size ' + window.__lod().join('/') : ''}`;
       hudN = 0; hudT = now; hudWorst = 0;
     }
   }
   if (state.run) { state.t = (state.t + (now - last) * 0.9) % 1e9; dk.setProps({layers: layers()}); }
   flyStep(now);
+  if (TL && now - LODS.last > 250) { LODS.last = now; updateLOD(); }
   last = now; requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);

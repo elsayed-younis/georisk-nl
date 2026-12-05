@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
   p.on('console', m => { if (m.type() === 'error') errs.push(m.text().slice(0, 300)); });
   p.on('pageerror', e => errs.push(String(e).slice(0, 300)));
   p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()); });
-  await p.goto('file://' + file);
+  await p.goto(/^https?:/.test(file) ? file : 'file://' + file);
   await p.waitForTimeout(6000);
   await p.waitForFunction(() => window.__bldReady !== undefined, null, { timeout: 30000 }).catch(() => {});
   for (const c of clicks.split('|').filter(Boolean)) {
