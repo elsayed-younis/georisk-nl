@@ -26,7 +26,7 @@ from scipy.spatial import cKDTree
 
 import zonal
 from m3_utils import (DATA, OUT, OWNER, PROCESSING_VERSION, RES, ROOT, RUN_MODE, TILE_RES, VERSION, now_iso,
-                      raster_path, source_run_ids, vector_path, write_release)
+                      raster_path, source_run_ids, unavailable_rasters, vector_path, write_release)
 
 SNAP_MAX_M = 300           # hospital -> node snap, same rule as silver/access/hospital_drive (SCHEMA 1.6)
 CELL_SNAP_MAX_M = 1000     # cell centroid -> node; beyond this there is no drivable road near the cell
@@ -105,14 +105,31 @@ def load_vectors():
     svc = gpd.read_parquet(vector_path("services"))
     acc = pd.read_parquet(vector_path("hospital_drive"))
     G = ox.load_graphml(vector_path("road_graph_drive"))
+    unavailable = declared_unavailable()
     present, missing = [], []
     for r in RASTERS:
+        if r in unavailable:
+            if raster_path(r).exists():
+                raise SystemExit(f"raster {r} is declared unavailable ({unavailable[r]}) in config/m3_inputs.yaml "
+                                 f"but {raster_path(r)} exists: remove the declaration or the file")
+            print(f"NOTE: input raster {r} declared unavailable ({unavailable[r]}) -> its columns are NULL for "
+                  f"every cell (missing_reason={unavailable[r]}), never 0", flush=True)
+            continue
         (present if raster_path(r).exists() else missing).append(r)
     for r in missing:
         print(f"WARNING: input raster {r} not available -> its columns are NULL "
               "(missing_reason=input_raster_not_available); publish_m3.py refuses such a table", flush=True)
-    return dict(missing_inputs=missing, rasters_present=present, cells=cells, pop=pop, bld=bld, green=green,
-                svc=svc, acc=acc, G=G)
+    return dict(missing_inputs=missing, rasters_present=present, unavailable=unavailable, cells=cells, pop=pop,
+                bld=bld, green=green, svc=svc, acc=acc, G=G)
+
+
+def declared_unavailable():
+    """Rasters M3 aggregates that config/m3_inputs.yaml declares unavailable -> their missing_reason.
+    The DTM cannot be declared: dem_* and downstream_h3_id (the 3D view and the flow paths) depend on it."""
+    out = {r: reason for r, reason in unavailable_rasters().items() if r in RASTERS}
+    if DEM_RASTER in out:
+        raise SystemExit(f"raster {DEM_RASTER} cannot be declared unavailable: the terrain columns need it")
+    return out
 
 
 def load_inputs():
@@ -245,7 +262,10 @@ def green_per_capita(cells, green, pop_total, universe, outside_as_zero=False):
     return out
 
 
-def raster_columns(cells, rasters, bld):
+def raster_columns(cells, rasters, bld, unavailable=None):
+    """`unavailable`: raster -> reason for rasters declared unavailable (m3_utils.unavailable_rasters). A raster
+    that is absent gives NULL columns either way (never 0); only the missing_reason differs."""
+    unavailable = unavailable or {}
     out = pd.DataFrame(index=cells["h3_id"])
     cache = {}
     for col, (r, mode, stat, scale) in RASTER_COLS.items():
@@ -253,7 +273,7 @@ def raster_columns(cells, rasters, bld):
             out[col] = np.full(len(cells), np.nan, dtype="float32")
             out[f"valid_pixel_frac_{col}"] = np.zeros(len(cells), dtype="float32")
             out[f"n_contrib_{col}"] = np.zeros(len(cells), dtype="int32")
-            out[f"missing_reason_{col}"] = "input_raster_not_available"
+            out[f"missing_reason_{col}"] = unavailable.get(r, "input_raster_not_available")
             continue
         arr, meta = rasters[r]
         key = (r, mode)
@@ -318,7 +338,7 @@ def compute(cells, inp, universe):
     # D1: prod treats ring cells outside the AOI as 0 population / 0 green; sample keeps NaN (the Golden Tile
     # edge is not the study-area edge)
     g_df = green_per_capita(cells, inp["green"], inp["pop_total_all"], universe, outside_as_zero=RUN_MODE == "prod")
-    r_df = raster_columns(cells, inp["rasters"], inp.get("bld_mask", inp["bld"]))
+    r_df = raster_columns(cells, inp["rasters"], inp.get("bld_mask", inp["bld"]), inp.get("unavailable"))
     base = cells.set_index("h3_id")[["area_m2", "coverage_fraction"]]
     df = pd.concat([base, pop_df, b_df, s_df, g_df, r_df], axis=1).reset_index()
     df.insert(1, "h3_resolution", np.int8(RES))
@@ -351,11 +371,12 @@ def tile_inputs(inp, cells_t):
     return t
 
 
-def _tile_key(tile, cells_t, run_ids):
-    h = hashlib.sha256(json.dumps({"tile": tile, "cells": list(cells_t["h3_id"]), "run_ids": run_ids,
-                                   "processing_version": PROCESSING_VERSION, "cache": TILE_CACHE_VERSION},
-                                  sort_keys=True).encode()).hexdigest()
-    return h
+def _tile_key(tile, cells_t, run_ids, unavailable=None):
+    key = {"tile": tile, "cells": list(cells_t["h3_id"]), "run_ids": run_ids,
+           "processing_version": PROCESSING_VERSION, "cache": TILE_CACHE_VERSION}
+    if unavailable:          # a declared outage changes the tile's content without changing any run_id
+        key["unavailable"] = unavailable
+    return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
 def run_tiles(inp, cells, universe, run_ids, work=None, log=print, qa=None):
@@ -387,7 +408,7 @@ def run_tiles(inp, cells, universe, run_ids, work=None, log=print, qa=None):
     tables, maps = [], []
     for n, (t, cells_t) in enumerate(parts.items(), 1):
         t0 = time.time()
-        key = _tile_key(t, cells_t, run_ids)
+        key = _tile_key(t, cells_t, run_ids, inp.get("unavailable"))
         f_tab, f_map, f_key = (Path(work) / f"{t}{ext}" for ext in (".parquet", ".bmap.parquet", ".json")) \
             if work is not None else (None, None, None)
         if f_key is not None and f_key.exists() and json.loads(f_key.read_text()).get("key") == key:
@@ -412,6 +433,17 @@ def published_share_sum(ov):
     """Reference population: published CBS squares x their overlap share with the cells (suppressed squares out)."""
     pub = ov["pop_status"] == "published"
     return float(np.nansum(ov.loc[pub, "aantal_inwoners"] * ov.loc[pub, "share"]))
+
+
+def json_safe(x):
+    """NaN / inf -> None, so the report stays strict JSON (an all-NULL column makes describe() return NaN)."""
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    if isinstance(x, (float, np.floating)) and not np.isfinite(x):
+        return None
+    return x
 
 
 def pct_diff(got, ref):
@@ -609,6 +641,16 @@ def main():
         pd.testing.assert_frame_equal(tiled_bmap, bmap.sort_values("identificatie").reset_index(drop=True))
         checks["tiled_equals_monolithic"] = True
         checks["tiles_res5"] = n_tiles
+    unavailable = inp.get("unavailable") or {}
+    if unavailable:
+        # declared outage: the columns must be NULL on every cell with the declared reason (never 0, never a value)
+        cols = {c: r for c, (r, *_) in RASTER_COLS.items() if r in unavailable}
+        checks["declared_unavailable"] = unavailable
+        checks["declared_unavailable_columns_null"] = bool(all(
+            mono[c].isna().all() and (mono[f"missing_reason_{c}"] == unavailable[r]).all()
+            and (mono[f"valid_pixel_frac_{c}"] == 0).all() and (mono[f"n_contrib_{c}"] == 0).all()
+            for c, r in cols.items()))
+        assert checks["declared_unavailable_columns_null"], checks
     local = sorted(k for k, v in run_ids.items() if str(v).startswith("local:"))
     checks["local_inputs"] = local
     if prod and local:
@@ -625,7 +667,7 @@ def main():
         "rows": len(mono), "columns": len(mono.columns),
         "pop_total_sum": round(cell_pop, 1), "pop_published_squares_in_tile": round(pop_all_squares, 1),
         "nulls_per_value_column": nulls, "missing_reasons": reasons,
-        "describe": mono[ORDER[4:]].describe().round(4).to_dict(),
+        "describe": json_safe(mono[ORDER[4:]].describe().round(4).to_dict()),
         "building_cell_map_rows": len(bmap),
         "green_public_sum_area_km2": round(float(inp["green"].geometry.area.sum()) / 1e6, 4),
         "green_public_dissolved_km2": round(float(inp["green"].geometry.union_all().area) / 1e6, 4),
@@ -644,16 +686,29 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     f = out / "master_table.parquet"
     mono.to_parquet(f, index=False)
+    aggregation, notes = dict(AGGREGATION), master_notes(RUN_MODE, len(universe), n_tiles)
+    temporal = ["CBS 2024", "3D BAG 2026-11", "OSM 2026-11", "Sentinel-2/Landsat summers 2022-2026",
+                "ERA5-Land 2022-2025", "RIVM GCN 2025", "CLMS IMD 2024"]
+    extra = {}
+    if unavailable:
+        for c, (r, *_) in RASTER_COLS.items():
+            if r in unavailable:
+                aggregation[c] = (f"not computed in this run: input raster {r} unavailable ({unavailable[r]}); NULL "
+                                  f"for every cell with missing_reason_{c} = {unavailable[r]}, never 0")
+                notes.append(f"{c} is NULL for every cell: silver/rasters/{r} was not delivered for this run "
+                             f"(missing_reason_{c} = {unavailable[r]}); it is missing data, not a zero")
+        if "imperviousness" in unavailable:
+            temporal.remove("CLMS IMD 2024")
+        extra["unavailable_inputs"] = unavailable
     write_release(out, f, {
         "dataset_id": "gold/master/master_table", "owner_module": OWNER,
         "source_id": "silver M1 vectors + silver M2 rasters (see source_run_ids)",
         "crs": "n/a (H3 index; geometry in gold/master/h3_cells, EPSG:28992)",
-        "temporal_reference": "inputs: CBS 2024, 3D BAG 2026-11, OSM 2026-11, Sentinel-2/Landsat summers 2022-2026, "
-                              "ERA5-Land 2022-2025, RIVM GCN 2025, CLMS IMD 2024",
+        "temporal_reference": "inputs: " + ", ".join(temporal),
         "retrieval_date": now_iso()[:10], "version": VERSION, "processing_version": PROCESSING_VERSION,
         "license": "CC BY 4.0 + ODbL 1.0 (OSM-derived columns) + Copernicus licences (see docs/ATTRIBUTIONS.md)",
-        "aggregation_method": AGGREGATION, "source_run_ids": run_ids,
-        "notes": master_notes(RUN_MODE, len(universe), n_tiles),
+        "aggregation_method": aggregation, "source_run_ids": run_ids, **extra,
+        "notes": notes,
     }, {"dataset_id": "gold/master/master_table", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": checks, "stats": stats})
 

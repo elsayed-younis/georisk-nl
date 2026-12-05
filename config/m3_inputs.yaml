@@ -34,27 +34,31 @@ raster:
 # prod (RUN_MODE=prod): full Randstad, read from silver/<product>/run_id=<id>/ (no samples/ prefix)
 # run_id: null -> not published yet. In prod there is NO local fallback: fetch_inputs.py reports the input as
 # missing, build scripts refuse to run on it (docs/m3_prod_design.md §7 lists who owes each input).
+# unavailable: <reason> (rasters only, with run_id: null) -> declared upstream outage: the raster's master columns
+# are NULL for every cell with missing_reason_<col> = <reason>, and the table stays publishable. Remove the key and
+# pin the run_id when the product is delivered; the next master_table is then a new run (--supersede).
+# Pins below: M1 / M2 prod runs posted on Issue #16 (2026-12-05).
 # ═══════════════════════════════════════════════════════════
 prod:
   vector:
     aoi:              {product: aoi/randstad_land,        run_mode: prod, run_id: 20261121T212022536Z-0afb, file: randstad_land.parquet}
-    buildings:        {product: vector/buildings,         run_mode: prod, run_id: null, file: buildings.parquet}
-    population_100m:  {product: vector/population_100m,   run_mode: prod, run_id: null, file: population_100m.parquet}
-    services:         {product: vector/services,          run_mode: prod, run_id: null, file: services.parquet}
-    green_public:     {product: vector/green_public,      run_mode: prod, run_id: null, file: green_public.parquet}
-    road_graph_drive: {product: network/road_graph,       run_mode: prod, run_id: null, file: road_graph_drive.graphml}
-    hospital_drive:   {product: access/hospital_drive,    run_mode: prod, run_id: null, file: hospital_drive.parquet}
+    buildings:        {product: vector/buildings,         run_mode: prod, run_id: 20261205T230535096Z-53ce, file: buildings.parquet}
+    population_100m:  {product: vector/population_100m,   run_mode: prod, run_id: 20261205T230533994Z-1c4b, file: population_100m.parquet}
+    services:         {product: vector/services,          run_mode: prod, run_id: 20261205T230530206Z-5a62, file: services.parquet}
+    green_public:     {product: vector/green_public,      run_mode: prod, run_id: 20261205T230531161Z-f3ae, file: green_public.parquet}
+    road_graph_drive: {product: network/road_graph,       run_mode: prod, run_id: 20261205T230549765Z-067c, file: road_graph_drive.graphml}
+    hospital_drive:   {product: access/hospital_drive,    run_mode: prod, run_id: 20261205T230605516Z-6ce6, file: hospital_drive.parquet}
   raster:
-    ndvi:              {run_mode: prod, run_id: null}
-    lst_c:             {run_mode: prod, run_id: null}
-    water_mask:        {run_mode: prod, run_id: null}
-    rain_annual_mm:    {run_mode: prod, run_id: null}
-    rain_max_daily_mm: {run_mode: prod, run_id: null}
-    air_no2:           {run_mode: prod, run_id: null}
-    air_pm25:          {run_mode: prod, run_id: null}
-    ndsm:              {run_mode: prod, run_id: null}
-    flow_acc:          {run_mode: prod, run_id: null}
-    bluespot_depth:    {run_mode: prod, run_id: null}
-    canopy_fraction:   {run_mode: prod, run_id: null}
-    imperviousness:    {run_mode: prod, run_id: null}
-    dtm:               {run_mode: prod, run_id: null}
+    ndvi:              {run_mode: prod, run_id: 20261205T210024692Z-81db}
+    lst_c:             {run_mode: prod, run_id: 20261205T205842338Z-d247}
+    water_mask:        {run_mode: prod, run_id: 20261205T221551421Z-adfd}
+    rain_annual_mm:    {run_mode: prod, run_id: 20261205T205840512Z-1fb0}
+    rain_max_daily_mm: {run_mode: prod, run_id: 20261205T210036777Z-6620}
+    air_no2:           {run_mode: prod, run_id: 20261205T205838358Z-123d}
+    air_pm25:          {run_mode: prod, run_id: 20261205T205839453Z-300b}
+    ndsm:              {run_mode: prod, run_id: 20261205T205955069Z-d0c3}
+    flow_acc:          {run_mode: prod, run_id: 20261205T211349960Z-7a8b}
+    bluespot_depth:    {run_mode: prod, run_id: 20261205T211408178Z-1166}
+    canopy_fraction:   {run_mode: prod, run_id: 20261205T210017722Z-72d3}
+    imperviousness:    {run_mode: prod, run_id: null, unavailable: upstream_clms_outage}   # CLMS/EEA download outage (M2, Issue #16): imperv_frac NULL for every cell, never 0
+    dtm:               {run_mode: prod, run_id: 20261205T205900180Z-7ee8}

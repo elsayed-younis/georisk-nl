@@ -68,6 +68,8 @@ def main():
             raise SystemExit(f"{name}: qa_report status {qa.get('checks', {}).get('status')!r} - prod needs PASS")
         local = [k for k, v in (meta.get("source_run_ids") or {}).items() if str(v).startswith("local:")]
         print(f"gold / {'' if prod else 'samples/'}{product}/run_id=<new>/  local inputs: {local or 'none'}")
+        if meta.get("unavailable_inputs"):
+            print(f"    DECLARED UNAVAILABLE (columns NULL for every cell): {meta['unavailable_inputs']}")
         for f in files:
             print(f"    {f.name:35} {f.stat().st_size / 1e6:8.2f} MB")
         prev = [e for e in log if e["requested"] == product]
