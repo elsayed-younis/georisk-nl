@@ -167,7 +167,9 @@ def main():
     for row in fp.itertuples():
         # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a vertex
         # every <= 40 m so the line follows the relief
-        smooth = LineString(chaikin(np.asarray(row.geometry.coords), rounds=2)).simplify(1.5)
+        # D8 lines step pixel by pixel: drop the stairs first (~one 5 m pixel diagonal), then round the corners
+        coarse = np.asarray(row.geometry.simplify(7.5).coords)
+        smooth = LineString(chaikin(coarse, rounds=3)).simplify(0.5)
         xy = np.asarray(smooth.segmentize(40.0).coords)
         along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
         to_out = (along[-1] - along) + dist_below(row.segment_id)

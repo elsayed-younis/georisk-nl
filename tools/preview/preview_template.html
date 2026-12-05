@@ -177,9 +177,15 @@ const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
 const BASE = D.zmin - 18;        // slab thickness: ~360 m at x20, visible like the reference blocks
 
 // ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
+const NARROW = window.innerWidth < 720;
 const MESH = (() => {
-  const g = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
-  const [gw, gh] = [D.gw, D.gh], [w0, s0, e0, n0] = D.gbounds;
+  const g0 = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
+  // phones get every 2nd row/column (~150k vertices instead of ~620k); the 4K texture carries the detail
+  const st = NARROW ? 2 : 1, gw = Math.floor((D.gw - 1) / st) + 1, gh = Math.floor((D.gh - 1) / st) + 1;
+  const g = new Float32Array(gw * gh);
+  for (let r = 0; r < gh; r++) for (let c = 0; c < gw; c++) g[r * gw + c] = g0[r * st * D.gw + c * st];
+  const [w0, , e0Full, n0] = D.gbounds, s0Full = D.gbounds[1];
+  const e0 = w0 + (e0Full - w0) * ((gw - 1) * st) / (D.gw - 1), s0 = n0 - (n0 - s0Full) * ((gh - 1) * st) / (D.gh - 1);
   const nTop = gw * gh, ring = [];
   for (let c = 0; c < gw; c++) ring.push([0, c]);
   for (let r = 1; r < gh; r++) ring.push([r, gw - 1]);
