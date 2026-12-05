@@ -7,11 +7,14 @@ Merged version: M3's build_services.py as the base, plus the M1 improvements.
            osm_utils (pause + retries), hospital exclusions, duplicate removal,
            green_space = representative points of large parks / recreation grounds.
 
-Area: Golden Tile + buffer (config/services.yaml area.buffer_km).
-Raw:    data/m1/bronze/osm_services/m1_*.parquet (all OSM tags, nothing cleaned)
-Output: data/m1/out/services/ and data/m1/out/green_public/
-Run from the repo root:  .venv\\Scripts\\python.exe src\\m1_vector\\build_services.py
-To download fresh OSM data, delete data/m1/bronze/osm_services/m1_*.parquet first.
+Area (RUN_MODE): sample = Golden Tile, prod = silver/aoi/randstad_land; both + config area.buffer_km.
+Raw:    <mode data>/bronze/osm_services/m1_*.parquet (all OSM tags, nothing cleaned)
+Output: <mode data>/out/services/ and <mode data>/out/green_public/
+        <mode data> = data/m1 (sample) or data/m1/prod (prod)
+Run from the repo root:
+  sample:  .venv\\Scripts\\python.exe src\\m1_vector\\build_services.py
+  prod:    $env:RUN_MODE="prod"; .venv\\Scripts\\python.exe src\\m1_vector\\build_services.py; Remove-Item Env:RUN_MODE
+To download fresh OSM data, delete <mode data>/bronze/osm_services/m1_*.parquet first.
 """
 import sys
 from pathlib import Path
@@ -26,9 +29,10 @@ import yaml
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
 import osm_utils
 from common.qa import qa_vector
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, ROOT, VERSION, file_date, now_iso, write_release
+from m1_utils import (MODE_DATA, OUT, OWNER, PROCESSING_VERSION, ROOT, RUN_MODE, VERSION, area_note, file_date,
+                      now_iso, write_release)
 
-RAW = DATA / "bronze" / "osm_services"
+RAW = MODE_DATA / "bronze" / "osm_services"
 ODBL = "OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)"
 
 
@@ -230,10 +234,16 @@ def main():
     cfg = load_config()
     ov = cfg["overpass"]
     osm_utils.setup(ov["timeout_s"])
-    tile = m1_utils.golden_tile()
+    tile = m1_utils.study_area()
     poly, area = osm_utils.buffered_area(tile, cfg["area"]["buffer_km"])
     area_union = area.iloc[0]
-    print("area with buffer km2:", round(float(area_union.area / 1e6)), flush=True)
+    if RUN_MODE == "prod":
+        # The Randstad outline follows the coast and has many thousands of vertices, which makes every Overpass
+        # query long. Ask Overpass for a simpler shape that is slightly bigger (+500 m, then simplified by 250 m,
+        # so it still covers the whole area); the results are clipped to the exact area further down.
+        poly = gpd.GeoSeries([area_union.buffer(500).simplify(250)], crs=28992).to_crs(4326).iloc[0]
+    print(f"run mode: {RUN_MODE} | area with buffer km2: {round(float(area_union.area / 1e6))} | "
+          f"output: {OUT}", flush=True)
 
     # one Overpass request per OSM key (all values of that key together)
     by_key = {}
@@ -261,8 +271,7 @@ def main():
     qa_svc = qa_vector(svc, "services", "service_id")
     print("services by type:", svc["service_type"].value_counts().to_dict(), flush=True)
 
-    area_note = ("area: Golden Tile (12 contiguous H3 res 6 cells around Utrecht) buffered by "
-                 f"{cfg['area']['buffer_km']} km, so services just outside the tile count; sample, not the full Randstad")
+    note_area = area_note(cfg["area"]["buffer_km"])
     raw_note = "raw Overpass results with all OSM tags kept in data/m1/bronze/osm_services/"
 
     def common(snapshot):
@@ -283,7 +292,7 @@ def main():
                      "green_space = representative points of silver/vector/green_public",
         "notes": [
             "definitions are in config/services.yaml; " + ODBL,
-            area_note, raw_note,
+            note_area, raw_note,
             "service_id = '<osm element>/<osm id>:<service_type>' (same format as the earlier M3 release) "
             "so that one OSM object can be two services",
             "polygons are converted to one representative point (always inside the shape); duplicates of the same "
@@ -300,10 +309,10 @@ def main():
         ],
     }
     qa_report = {
-        "dataset_id": "silver/vector/services", "generated_at": now_iso(), "run_mode": "sample",
+        "dataset_id": "silver/vector/services", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {k: qa_svc[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]},
         "stats": {"rows": qa_svc["rows"], "by_type": svc_stats},
-        "notes": [area_note],
+        "notes": [note_area],
     }
     write_release(out, f_svc, product, qa_report)
 
@@ -320,26 +329,28 @@ def main():
                      + " (access != private)",
         "notes": [
             "definitions are in config/services.yaml; " + ODBL,
-            area_note, raw_note,
+            note_area, raw_note,
             "OSM features with access=private are excluded (SCHEMA 1.9); a feature with several tags gets the "
-            "first matching type in the order " + ", ".join(t["type"] for t in cfg["green_public"]["types"]),
+            "first matching type in the order " + ", ".join(dict.fromkeys(t["type"] for t in cfg["green_public"]["types"])),
             "polygons clipped to the study area; area_m2 is the area after clipping and overlap removal",
             "overlaps removed (planar partition): where polygons overlap, the area goes to the highest rank "
             "(then lowest green_id); sum(area_m2) equals the dissolved green area, so areas can be summed "
             "without double counting",
+        ] + ([
             "supersedes run 20261126T022201464Z-190f, whose polygons overlapped (5.62 km2 double counted)",
+        ] if RUN_MODE == "sample" else []) + [
             "leisure=garden includes public gardens only when not tagged private; untagged private gardens "
             "may remain (OSM tagging limit)",
         ],
     }
     qa_report = {
-        "dataset_id": "silver/vector/green_public", "generated_at": now_iso(), "run_mode": "sample",
+        "dataset_id": "silver/vector/green_public", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {k: qa_green[k] for k in ["status", "crs", "has_z", "unique_id", "geom_types"]},
         "stats": green_stats,
-        "notes": [area_note],
+        "notes": [note_area],
     }
     write_release(out, f_green, product, qa_report)
-    print("saved: data/m1/out/services and data/m1/out/green_public")
+    print(f"saved: {OUT / 'services'} and {OUT / 'green_public'}")
 
 
 if __name__ == "__main__":

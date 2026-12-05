@@ -3,6 +3,12 @@
     python src/m1_vector/publish_m1.py --only buildings                    # plan only
     python src/m1_vector/publish_m1.py --only buildings --upload           # real upload (sample mode)
     python src/m1_vector/publish_m1.py --only aoi --upload --confirm-prod  # production path
+    RUN_MODE=prod python src/m1_vector/publish_m1.py --only services                       # prod: plan only
+    RUN_MODE=prod python src/m1_vector/publish_m1.py --only services --upload --confirm-prod
+
+RUN_MODE decides which run is published: sample = data/m1/out -> silver/samples/...,
+prod = data/m1/prod/out -> silver/... (the production path, needs --confirm-prod).
+The AOI is always the prod product built in data/m1/out/aoi_randstad_land.
 
 There is no Delete permission: every product is uploaded ONCE. data/m1/work/run_ids.json
 remembers what was uploaded and the script refuses to upload the same product twice.
@@ -20,21 +26,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dotenv import load_dotenv
 
-from m1_utils import DATA, OUT, OWNER, ROOT, VERSION
+from m1_utils import DATA, MODE_DATA, OUT, OWNER, ROOT, RUN_MODE, VERSION
 
-# name: (container, product, folder under data/m1/out, data file, run mode)
+# name: (container, product, folder under <mode data>/out, data file, run mode)
+# Every product follows RUN_MODE, except the AOI: it exists only as a prod product (data/m1/out).
+BAG3D_EXTRACT = ("bag3d_lod13_utrecht_golden_tile_extract.parquet" if RUN_MODE == "sample"
+                 else "bag3d_lod13_randstad_extract.parquet")
 PRODUCTS = {
-    "bronze_buildings": ("bronze", "bag3d_lod13", "bag3d_lod13_extract",
-                         "bag3d_lod13_utrecht_golden_tile_extract.parquet", "sample"),
-    "buildings": ("silver", "vector/buildings", "buildings", "buildings.parquet", "sample"),
-    "population": ("silver", "vector/population_100m", "population_100m", "population_100m.parquet", "sample"),
+    "bronze_buildings": ("bronze", "bag3d_lod13", "bag3d_lod13_extract", BAG3D_EXTRACT, RUN_MODE),
+    "buildings": ("silver", "vector/buildings", "buildings", "buildings.parquet", RUN_MODE),
+    "population": ("silver", "vector/population_100m", "population_100m", "population_100m.parquet", RUN_MODE),
     "aoi": ("silver", "aoi/randstad_land", "aoi_randstad_land", "randstad_land.parquet", "prod"),
-    "services": ("silver", "vector/services", "services", "services.parquet", "sample"),
-    "green_public": ("silver", "vector/green_public", "green_public", "green_public.parquet", "sample"),
-    "road_graph_drive": ("silver", "network/road_graph", "road_graph_drive", "road_graph_drive.graphml", "sample"),
-    "hospital_drive": ("silver", "access/hospital_drive", "hospital_drive", "hospital_drive.parquet", "sample"),
+    "services": ("silver", "vector/services", "services", "services.parquet", RUN_MODE),
+    "green_public": ("silver", "vector/green_public", "green_public", "green_public.parquet", RUN_MODE),
+    "road_graph_drive": ("silver", "network/road_graph", "road_graph_drive", "road_graph_drive.graphml", RUN_MODE),
+    "hospital_drive": ("silver", "access/hospital_drive", "hospital_drive", "hospital_drive.parquet", RUN_MODE),
 }
-LOG = DATA / "work" / "run_ids.json"
+# one upload log per run mode: a sample upload must never block (or be mistaken for) the prod upload
+LOG = MODE_DATA / "work" / "run_ids.json"
 
 
 def hide(text):
@@ -59,15 +68,26 @@ def main():
 
     load_dotenv(ROOT / ".env", override=True)
     container, product, folder, data_name, mode = PRODUCTS[args.only]
-    d = OUT / folder
+    d = (DATA / "out" / folder) if args.only == "aoi" else (OUT / folder)
+    if args.only == "aoi" and RUN_MODE == "prod":
+        log_file = DATA / "work" / "run_ids.json"     # the AOI was always logged in the sample-mode log
+    else:
+        log_file = LOG
     files = [d / data_name, d / "product.json", d / "qa_report.json"]
     for f in files:
         assert f.exists(), f"missing {f}: run the build script first"
     check_sas(container)
 
-    log = json.loads(LOG.read_text(encoding="utf-8")) if LOG.exists() else []
+    log = json.loads(log_file.read_text(encoding="utf-8")) if log_file.exists() else []
+    qa = json.loads((d / "qa_report.json").read_text(encoding="utf-8"))
+    if qa.get("run_mode") != mode:
+        raise SystemExit(f"qa_report.json says run_mode={qa.get('run_mode')!r} but this upload is {mode!r}: "
+                         "wrong folder or wrong RUN_MODE, nothing uploaded")
+    status = str(qa.get("checks", {}).get("status", "")).upper()
+    if container != "bronze" and status != "PASS":          # bronze is raw data: no silver QA status
+        raise SystemExit(f"qa_report.json status is {status or 'missing'}, not PASS: nothing uploaded")
     target = product if (container == "bronze" or mode == "prod") else f"samples/{product}"
-    print(f"{container} / {target}/run_id=<new>/   (run_mode={mode})")
+    print(f"{container} / {target}/run_id=<new>/   (run_mode={mode}, from {d})")
     for f in files:
         print(f"    {f.name:55} {f.stat().st_size / 1e6:8.2f} MB")
 
@@ -96,10 +116,10 @@ def main():
         print("UPLOAD FAILED:", type(e).__name__, hide(e)[:400])
         raise SystemExit("stopped: do not run again before checking what happened") from None
     print(f"UPLOADED {m['prefix']} | run_id: {m['run_id']} | {time.time() - t:.0f} s", flush=True)
-    LOG.parent.mkdir(parents=True, exist_ok=True)
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     log.append({"container": container, "requested": product, "product": m["product"],
                 "run_id": m["run_id"], "prefix": m["prefix"], "created_at": m["created_at"]})
-    LOG.write_text(json.dumps(log, indent=2), encoding="utf-8")
+    log_file.write_text(json.dumps(log, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,17 @@
 """silver/network/road_graph (road_graph_drive, SCHEMA 1.5) and silver/access/hospital_drive (SCHEMA 1.6).
 
-Graph: OSM drive network for the Golden Tile + 5 km buffer (config/aoi.yaml buffer_km_for_networks).
+Graph: OSM drive network for the study area + buffer (config/services.yaml area.buffer_km, = aoi.yaml
+buffer_km_for_networks). RUN_MODE: sample = Golden Tile, prod = silver/aoi/randstad_land (M3 decision D2).
 Speeds: OSM maxspeed where tagged, otherwise the mean maxspeed of the same highway class (osmnx).
 Access: drive time from each CBS 100 m square centroid (silver/vector/population_100m) to the nearest
 hospital (silver/vector/services, service_type = hospital), multi-source Dijkstra on travel_time_s.
 
-Needs: data/m1/out/population_100m and data/m1/out/services (run build_population.py, build_services.py).
-Output: data/m1/out/road_graph_drive/ and data/m1/out/hospital_drive/
-Run from the repo root:  .venv/bin/python src/m1_vector/build_access.py
+Needs: <mode data>/out/population_100m and <mode data>/out/services (run build_population.py, build_services.py
+in the same RUN_MODE first). <mode data> = data/m1 (sample) or data/m1/prod (prod).
+Output: <mode data>/out/road_graph_drive/ and <mode data>/out/hospital_drive/
+Run from the repo root:
+  sample:  .venv\\Scripts\\python.exe src\\m1_vector\\build_access.py
+  prod:    $env:RUN_MODE="prod"; .venv\\Scripts\\python.exe src\\m1_vector\\build_access.py; Remove-Item Env:RUN_MODE
 """
 import json
 import sys
@@ -20,15 +24,16 @@ import networkx as nx
 import numpy as np
 import osmnx as ox
 import pandas as pd
+import yaml
 from scipy.spatial import cKDTree
 
 import m1_utils  # noqa: F401  (puts src/ on sys.path so that `common` can be imported)
-from build_services import BUFFER_M, study_area
-from m1_utils import DATA, OUT, OWNER, PROCESSING_VERSION, VERSION, file_date, now_iso, sha256, write_release
+from m1_utils import (MODE_DATA, OUT, OWNER, PROCESSING_VERSION, ROOT, RUN_MODE, VERSION, area_note, file_date,
+                      now_iso, sha256, write_release)
 
 SNAP_MAX_M = 300          # SCHEMA 1.6: reachable = false if snap_dist_m > 300
 LIMIT_S = 900             # SCHEMA 1.6: within_15min = travel_time_s <= 900
-RAW = DATA / "bronze" / "osm_network"
+RAW = MODE_DATA / "bronze" / "osm_network"
 
 
 def load_graph(area_wgs):
@@ -42,7 +47,13 @@ def load_graph(area_wgs):
 
 
 def main():
-    tile, area_rd, area_wgs = study_area()
+    # build_services.py no longer has BUFFER_M / study_area() (PR #22): the area now comes from m1_utils
+    # and the buffer from config/services.yaml, the same values build_services.py uses
+    cfg = yaml.safe_load((ROOT / "config" / "services.yaml").read_text(encoding="utf-8"))
+    buffer_km = cfg["area"]["buffer_km"]
+    area_wgs, area_rd = m1_utils.query_area(buffer_km)
+    note_area = area_note(buffer_km)
+    print(f"run mode: {RUN_MODE} | area with buffer km2: {round(area_rd.area / 1e6)} | output: {OUT}", flush=True)
     G = load_graph(area_wgs)
     snapshot = file_date(RAW / "drive_raw.graphml")      # OSM download date, not the build date
     G = ox.add_edge_speeds(G)          # speed_kph: maxspeed, else mean of the highway class
@@ -75,12 +86,12 @@ def main():
         "notes": [
             "file road_graph_drive.graphml (networkx MultiDiGraph, osmnx GraphML); road_graph_walk not built "
             "in this stage (not used by M3 master_table)",
-            f"area: Golden Tile + {BUFFER_M} m buffer",
+            note_area,
             "edge attributes: length_m, speed_kmh, travel_time_s, mode (+ original OSM tags)",
             "speed_kmh = OSM maxspeed if tagged, otherwise the mean tagged maxspeed of the same highway class "
             "(osmnx add_edge_speeds); free-flow, no congestion",
         ],
-    }, {"dataset_id": "silver/network/road_graph", "generated_at": now_iso(), "run_mode": "sample",
+    }, {"dataset_id": "silver/network/road_graph", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {"status": "PASS", "crs": "EPSG:28992"}, "stats": g_stats})
     print("graph:", g_stats, flush=True)
 
@@ -144,12 +155,12 @@ def main():
             "travel_time_s = free-flow network time node to node; snap distance not converted to time",
             f"reachable = false if snap_dist_m > {SNAP_MAX_M} or no directed path; then travel_time_s = NaN",
             f"within_15min = reachable and travel_time_s <= {LIMIT_S}",
-            f"only hospitals inside Golden Tile + {BUFFER_M} m are considered (edge cells may be slightly "
+            f"only hospitals inside the study area + {buffer_km} km are considered (edge cells may be slightly "
             "pessimistic)",
             f"input checksums: graph {sha256(gfile)[:12]}, population "
             f"{json.loads((OUT / 'population_100m' / 'product.json').read_text())['checksum_sha256'][:12]}",
         ],
-    }, {"dataset_id": "silver/access/hospital_drive", "generated_at": now_iso(), "run_mode": "sample",
+    }, {"dataset_id": "silver/access/hospital_drive", "generated_at": now_iso(), "run_mode": RUN_MODE,
         "checks": {"status": "PASS", "unique_id": "PASS", "rows_equal_population_100m": len(acc) == len(pop)},
         "stats": a_stats})
     print("hospital_drive:", a_stats, flush=True)

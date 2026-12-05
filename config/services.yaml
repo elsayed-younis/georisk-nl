@@ -16,8 +16,7 @@ services:
     tags: {amenity: hospital}
     exclude:
       speciality: [forensic_psychiatry, mental]     # values of the OSM tag healthcare:speciality
-      name_contains: [calamiteitenhospitaal, stadskliniek]   # UMC overflow hospital; Stadskliniek Utrecht = private clinic (M0, 3 Dec)
-      # M0, 3 Dec: WKZ is kept as a separate (children's) hospital although OSM has no emergency tag
+      name_contains: [calamiteitenhospitaal, stadskliniek, ggz, ggd, parnassia, antes klinieken, curium, basalt, heliomare, reade, revalidatie, polikliniek, oogziekenhuis, ooghuis, gezichtskliniek, ipse de bruggen, de lupine]   # not full emergency hospitals (M0, 5 Dec)
       tags:                                         # drop features whose OSM tag has one of these values
         emergency: ["no"]                           # M0: the services must reflect real emergency care (quote "no": bare no = false in YAML)
   school:
