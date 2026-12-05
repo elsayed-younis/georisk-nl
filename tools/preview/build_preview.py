@@ -54,7 +54,33 @@ def args():
     ap.add_argument("--title", default="Utrecht golden tile")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
+    ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
+    ap.add_argument("--services", help="M1 silver/vector/services (points: school, grocery, pharmacy, hospital, ...)")
+    ap.add_argument("--green", help="M1 silver/vector/green_public (polygons), tinted into the terrain texture")
     return ap.parse_args()
+
+
+# M4 indicators shown in the H3 view. Labels are plain-language names for the M4 registry ids; units, polarity,
+# colour rule and domain come from M4's product.json, not from here.
+INDICATORS = {
+    "livability_score": "Livability score", "flood_domain_score": "Flood screening score",
+    "lst_mean_c": "Summer surface temperature", "imperv_frac": "Sealed surface", "canopy_fraction": "Tree canopy",
+    "bluespot_max_m": "Deepest depression (bluespot)", "bluespot_mean_m": "Mean depression depth",
+    "flow_acc_p90": "Runoff concentration", "rain_annual_mm": "Annual rainfall",
+    "no2_ugm3": "NO\u2082", "pm25_ugm3": "PM2.5",
+    "svc_hospital_m": "Drive distance to hospital", "pop_share_within_15min": "Residents within 15 min of a hospital",
+    "ndvi_mean": "Vegetation (NDVI)", "green_m2_per_capita": "Public green per resident",
+    "built_ratio": "Built-up share", "ndsm_p90": "Surface height p90", "mean_height_m": "Mean building height",
+    "building_volume_m3": "Building volume", "pop_total": "Residents", "n_buildings": "Buildings",
+}
+
+
+def source_run(path: str | None) -> str | None:
+    """run_id from the _source.json that sits next to a lake download, if there is one."""
+    if not path:
+        return None
+    f = Path(path).parent / "_source.json"
+    return json.loads(f.read_text()).get("run_id") if f.exists() else None
 
 
 def jpg_b64(a, quality=90):
@@ -126,6 +152,15 @@ def main():
     # light smoothing for the shading only: the 5 m DTM carries row/column survey stripes that the hillshade amplifies
     hs = hillshade(gaussian_filter(d4, 1.2), dst_tr.a * mx, -dst_tr.e * my, ex=6.0)[..., None]
     tex = tint(t) * (0.42 + 0.78 * hs)
+    if a.green:                                                 # public green: woods darker, parks lighter
+        gp = gpd.read_parquet(a.green).to_crs(4326)
+        for kinds, col, k in ((("forest",), (40, 82, 48), 0.38), (("park", "garden", "recreation_ground"),
+                                                                    (92, 132, 70), 0.30)):
+            sel = gp[gp.green_type.isin(kinds)]
+            if len(sel):
+                gm = features.rasterize(((g, 1) for g in sel.geometry if g is not None), out_shape=d4.shape,
+                                        transform=dst_tr, fill=0).astype(bool)
+                tex[gm] = tex[gm] * (1 - k) + np.array(col) * k
     if a.waterbodies:
         wb = gpd.read_parquet(a.waterbodies).to_crs(4326)
         wm = features.rasterize(((g, 1) for g in wb.geometry if g is not None), out_shape=d4.shape,
@@ -211,6 +246,28 @@ def main():
                       "fd": num(r["flood_domain_score"]), "pop": num(r["pop_total_value"], 0),
                       "nb": num(r["n_buildings_value"], 0), "bs": num(r["bluespot_max_m_value"], 2)})
 
+    # every M4 indicator, column-wise in hex order (NaN -> null, never 0), with completeness and missing_reason
+    ind = {}
+    if a.livability:
+        lt = pd.read_parquet(a.livability).set_index("h3_id").reindex([x["id"] for x in hexes])
+        mt = (pd.read_parquet(a.master_table).set_index("h3_id").reindex(lt.index) if a.master_table else None)
+        for k, label in INDICATORS.items():
+            vcol = k if k in ("livability_score", "flood_domain_score") else f"{k}_value"
+            if vcol not in lt:
+                continue
+            v = lt[vcol].astype("float64")
+            dig = 4 if v.abs().max() < 10 else 1
+            e = {"label": label, "unit": m4["indicator_units"].get(k, "0..1 (1 = best)"),
+                 "polarity": m4["polarity"].get(k, "higher_is_better"), "rule": m4["visualization_rule"].get(k, ""),
+                 "domain": next((d for d, ids in m4["domains"].items() if k in ids), None),
+                 "weight": m4["weights"].get(k), "vals": [None if pd.isna(x) else round(float(x), dig) for x in v]}
+            if f"{k}_completeness" in lt:
+                e["comp"] = [None if pd.isna(x) else round(float(x), 2) for x in lt[f"{k}_completeness"]]
+            mr = f"missing_reason_{k}"
+            if mt is not None and mr in mt and mt[mr].notna().any():
+                e["miss"] = [None if pd.isna(x) else str(x) for x in mt[mr]]
+            ind[k] = e
+
     # Hex flow, display only: follow each D8 reach through the res-9 cells it crosses. The master_table contract
     # (downstream_h3_id, lowest neighbour by dem_min_m) stays in the tooltip; on dead-flat polders it converges on
     # hex-level sinks ("stars"), which the D8 network does not.
@@ -265,6 +322,22 @@ def main():
     from src.common.tiles import golden_cells
     outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
 
+    services = []
+    if a.services:
+        sv = gpd.read_parquet(a.services).to_crs(4326)
+        sv = sv.cx[west:east, south:north]
+        services = [[round(g.x, 6), round(g.y, 6), t, None if pd.isna(n) else str(n)]
+                    for g, t, n in zip(sv.geometry, sv.service_type, sv["name"]) if g is not None]
+    op = run / "outlets.parquet"
+    outlets = []
+    if op.exists():
+        og = gpd.read_parquet(op).to_crs(4326)
+        outlets = [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
+                    "a": round(float(fa) / 1e6, 2)} for g, o, fa in zip(og.geometry, og.strahler_order, og.flow_acc_m2)]
+    sources = {"flow_paths": "M3 gold/hydro/flow_paths (local run)", "dtm": "AHN DTM 5 m",
+               "m4": a.livability_run_id or None, "master_table": source_run(a.master_table),
+               "services": source_run(a.services), "green_public": source_run(a.green)}
+
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
@@ -275,7 +348,9 @@ def main():
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
-        "qa": {"cells": tq["rows"], "segments": fq["segments"], "outlets": fq["outlets"],
+        "ind": ind, "services": services, "outlets": outlets, "sources": sources,
+        "m4domains": None if m4 is None else m4["domains"],
+        "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],
                "maxOrder": fq["max_strahler"], "sinks": tq["downstream_sink_pct"],
                "runs": json.loads((run / "product_flow_paths.json").read_text())["source_id"]},

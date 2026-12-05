@@ -1,11 +1,13 @@
 # M3 flow preview (dev tool)
 
-Builds one offline HTML file that shows the M3 terrain and water flow outputs in 3D: a smooth lit terrain block,
-glowing stream lines (width by Strahler order) with drops moving toward the outlets, and an H3 res-9 hex view.
-Controls: Terrain / H3 hexes, 3D / 2D, height ×1–40 (default ×20), Elevation / Risk · M4 hex colours, Flow / Pause.
-Click or tap the map to drop water: it snaps to the nearest reach (within 600 m), follows `downstream_segment_id` to the
-outlet and shows the length, the fall in m NAP, the hexes crossed and, with M4 data, the people, buildings, lowest
-livability score and risk classes along the way. It works on a phone.
+Builds one offline HTML file that shows the M3 terrain and water flow outputs together with M4's indicators:
+
+- **Terrain:** a lit 3D terrain block with a 4K (6 m) shaded texture, with public green and water tinted in, and the stream network drawn with width by Strahler order and animated drops.
+- **H3 cells:** coloured by any M4 indicator (all 19, plus the livability score, flood screening score and risk class) or by ground elevation. Cell height follows the terrain or the selected value.
+- **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
+- **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
+- **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.
+- **Also:** 3D / 2D views, a relief ×1–40 slider, and Save 4K (3840 px PNG). It works on a phone, where the panels become bottom sheets.
 
 This is a check of M3's data, not the product. M5 builds the real app; see `docs/m3_m5_handoff.md`.
 
@@ -17,6 +19,8 @@ This is a check of M3's data, not the product. M5 builds the real app; see `docs
 | DTM GeoTIFF (EPSG:28992, 5 m) | the one `run_terrain_flow` ran on (`silver/rasters/dtm`) |
 | waterbodies (optional, tints water surfaces) | the one `run_terrain_flow` burned (`silver/water/waterbodies`) |
 | `final_livability_table.parquet` + its `product.json` (optional, `--livability`, `--livability-run-id`) | M4 `gold/risk/final_livability_table` |
+| `master_table.parquet` (optional, `--master-table`): missing_reason per cell | the master_table run the M4 table was built from |
+| services, green_public (optional, `--services`, `--green`); run ids read from `_source.json` beside them | M1 `silver/vector/*` |
 | deck.gl 8.9.36 `dist.min.js` | `npm pack deck.gl@8.9.36 && tar xzf deck.gl-8.9.36.tgz` → `package/dist.min.js` |
 
 Extra Python dependency: Pillow (PNG texture).
@@ -30,7 +34,8 @@ python tools/preview/build_preview.py \
   --waterbodies data/m3/preview/data/top10/waterbodies.parquet \
   --deck data/m3/preview/npm/package/dist.min.js \
   --out data/m3/preview/m3_flow_preview.html \
-  --livability <m4 run>/final_livability_table.parquet --livability-run-id <m4 run_id>
+  --livability <m4 run>/final_livability_table.parquet --livability-run-id <m4 run_id> \
+  --master-table <master_table.parquet> --services <services.parquet> --green <green_public.parquet>
 ```
 
 Risk colours and thresholds come from the M4 `product.json` (`risk_class_colors`), not from this tool.
