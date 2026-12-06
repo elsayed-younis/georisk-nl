@@ -42,7 +42,6 @@ DATASET_UID = "0b1406290f6948c6b8cfac829119610b"            # Imperviousness Den
 DOWNLOAD_INFO_ID_10M = "42cc194d-fa7e-4dca-8adc-ca5448c9a111"  # 10 m, Geotiff
 OUTPUT_GCS = "EPSG:3035"                                    # native, no server resampling
 USER_AGENT = "georisk-nl-m2/1.0 (research; github.com/elsayed-younis/georisk-nl)"
-DEFAULT_KEY = Path(r"C:\Users\compumarts\.georisk\clms_service_key.json")
 
 POLL_S = 30
 TIMEOUT_S = 60 * 60
@@ -61,8 +60,7 @@ class Auth:
     def __init__(self):
         p = os.getenv("CLMS_SERVICE_KEY_FILE")
         if not p:
-            print("WARNING: CLMS_SERVICE_KEY_FILE not set in .env, using", DEFAULT_KEY)
-            p = str(DEFAULT_KEY)
+            raise RuntimeError("CLMS_SERVICE_KEY_FILE is not set in .env")
         self.path = Path(p)
         self._tok = None
         self._t = 0.0
