@@ -199,6 +199,8 @@ Serialized `networkx` graph (pickle or GraphML).
 | ring_partly_outside_aoi | bool | — | the k=1 ring has neighbours outside the study area (M3 D1) |
 | dem_mean_m | float32 | m NAP | AHN DTM 5 m (grid of `bluespot_depth` / `flow_acc`), coverage-weighted mean (not `all_touched`) |
 | dem_min_m | float32 | m NAP | minimum DTM pixel of the cell, same inclusion; coverage in `valid_pixel_frac_dem`, `n_contrib_dem`, `missing_reason_dem` (shared by both dem columns) |
+
+- `upstream_clms_outage`: declared upstream source outage (e.g., CLMS/EEA imperviousness 403); value stays `NULL`, never `0`.
 | downstream_h3_id | string | — | res 9 neighbour (`grid_disk` k=1, cell excluded) with the lowest `dem_min_m`, only if strictly lower than the cell's; ties → smallest `h3_id`; neighbours outside the table or with NULL DEM ignored. NULL with `missing_reason_downstream_h3_id` = `local_sink` or `dem_not_available`. Never loops |
 | valid_pixel_frac_<x> | float32 | 0..1 | **mandatory per raster indicator** |
 | n_contrib_<x> | int32 | n | contributing features/pixels |
