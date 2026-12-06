@@ -222,6 +222,32 @@ Serialized `networkx` graph (pickle or GraphML).
 | identificatie | string | FK → `silver/vector/buildings` |
 | h3_id | string | res 9 |
 
+### 3.4 `gold/hydro/flow_paths` (*v1.2 proposed* — water flow toward the outlet)
+D8 flow paths on the AHN DTM with M1 waterways burned in. **Screening only** (ADR-020).
+| Field | Type | Unit | Rules |
+|---|---|---|---|
+| segment_id | int64 | — | **PK**, stream reach between confluences |
+| downstream_segment_id | int64 | — | FK → `segment_id`; NULL at an outlet; acyclic |
+| strahler_order | int16 | — | ≥1 |
+| flow_acc_m2 | float64 | m² | contributing area at the downstream end |
+| length_m | float64 | m | — |
+| outlet_id | int64 | — | terminal `segment_id` this reach drains to |
+| z_start_m / z_end_m | float64 | m | conditioned DTM; `z_end_m ≤ z_start_m` |
+| geometry | LineString | m | EPSG:28992, **digitised in flow direction** (first vertex upstream); last vertex = first vertex of the downstream segment |
+
+A `flow_paths_4326.geojson` copy is published in the same run for M5 (deck.gl / MapLibre).
+`product.json` records `threshold_km2`, `burn_depth_m`, `burning_applied` and a `display_hint` (vertical exaggeration ×15–30).
+
+### 3.5 `gold/hydro/outlets` (*v1.2 proposed*)
+| Field | Type | Rules |
+|---|---|---|
+| outlet_id | int64 | PK = terminal `segment_id` |
+| flow_acc_m2 | float64 | — |
+| strahler_order | int16 | — |
+| geometry | Point | EPSG:28992 |
+
+**Hydro QA:** CRS · valid LineStrings · `segment_id` unique · every `downstream_segment_id` exists · no cycles · no uphill segment · segments connected head-to-tail · outlets = terminal segments. Flow routing is **not** tile-separable (catchments cross tiles), so `tiled == monolithic` applies to the terrain columns only; flow paths run monolithic per processing area (ADR-020).
+
 **H3 QA:** `h3_id` valid for res · coverage consistent with AOI · `tiled == monolithic` on Golden Tile · population totals conserved (±1%).
 
 ---

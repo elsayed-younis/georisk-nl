@@ -1,0 +1,139 @@
+# M3 flow preview (dev tool)
+
+Builds one offline HTML file that shows the M3 terrain and water flow outputs together with M4's indicators:
+
+- **Terrain:** a lit 3D terrain block with a 4K (6 m) shaded texture, with public green and water tinted in, and the stream network drawn with width by Strahler order and animated drops.
+- **H3 cells:** coloured by any M4 indicator (all 19, plus the livability score, flood screening score and risk class) or by ground elevation. Cell height follows the terrain or the selected value.
+- **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
+- **Ground photo:** PDOK Luchtfoto 2025 (CC BY 4.0) at 3 m as the terrain texture, lit by the relief; the
+  `Ground` button switches back to the elevation colours (`--aerial`, desktop default).
+- **Follow the water:** a click on the terrain flies the camera along the traced path to its outlet (`Follow`
+  button, Esc or any drag stops it; off with reduced-motion).
+- **Roofs and spikes:** with `--aerial` each building takes its roof colour from the photo; compact bumps shorter
+  than 150 m in every direction are cut from the drawn surface (display only).
+- **Buildings:** 3D BAG footprints (≥ 30 m²) at their real height on the exaggerated ground (`--buildings`, desktop).
+- **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
+- **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.
+- **Also:** 3D / 2D views, a relief ×1–40 slider, and Save 4K (3840 px PNG). It works on a phone, where the panels become bottom sheets.
+
+This is a check of M3's data, not the product. M5 builds the real app; see `docs/m3_m5_handoff.md`.
+
+## Inputs
+
+| What | From |
+|---|---|
+| `flow_paths.parquet`, `terrain_columns.parquet`, `qa_report.json`, `product_flow_paths.json` | `python -m src.m3_fusion.run_terrain_flow ... --out <run-dir>` |
+| DTM GeoTIFF (EPSG:28992, 5 m) | the one `run_terrain_flow` ran on (`silver/rasters/dtm`) |
+| waterbodies (optional, tints water surfaces) | the one `run_terrain_flow` burned (`silver/water/waterbodies`) |
+| `final_livability_table.parquet` + its `product.json` (optional, `--livability`, `--livability-run-id`) | M4 `gold/risk/final_livability_table` |
+| `master_table.parquet` (optional, `--master-table`): missing_reason per cell | the master_table run the M4 table was built from |
+| services, green_public (optional, `--services`, `--green`); run ids read from `_source.json` beside them | M1 `silver/vector/*` |
+| deck.gl 8.9.36 `dist.min.js` | `npm pack deck.gl@8.9.36 && tar xzf deck.gl-8.9.36.tgz` → `package/dist.min.js` |
+
+Extra Python dependency: Pillow (PNG texture).
+
+## Build
+
+```bash
+python tools/preview/build_preview.py \
+  --dtm data/m3/preview/data/dtm_golden_5m.tif \
+  --run-dir data/m3/preview/out/golden_lake \
+  --waterbodies data/m3/preview/data/top10/waterbodies.parquet \
+  --deck data/m3/preview/npm/package/dist.min.js \
+  --out data/m3/preview/m3_flow_preview.html \
+  --livability <m4 run>/final_livability_table.parquet --livability-run-id <m4 run_id> \
+  --master-table <master_table.parquet> --services <services.parquet> --green <green_public.parquet> \
+  --buildings <buildings.parquet> --aerial <luchtfoto.tif>
+```
+
+Risk colours and thresholds come from the M4 `product.json` (`risk_class_colors`), not from this tool.
+
+Keep the data, `node_modules` and the built HTML under `data/` (gitignored). The HTML is ~10 MB and makes no network
+requests.
+
+## Screenshots
+
+```bash
+cd data/m3/preview/node && npm i playwright
+node tools/preview/shot.js "$PWD/data/m3/preview/m3_flow_preview.html" desktop.png 1440 900
+node tools/preview/shot.js "$PWD/data/m3/preview/m3_flow_preview.html" phone.png 390 844 2 1
+node tools/preview/shot.js "$PWD/data/m3/preview/m3_flow_preview.html" drop.png 1440 900 1 0 '@760:430'
+```
+
+`@x:y` clicks (or taps, on a phone) the map; the script then prints the drop summary.
+
+Run `node` with `NODE_PATH=data/m3/preview/node/node_modules`. The script prints the frame rate, console errors and
+any non-`file:` request; the last should be 0.
+
+## Open it on a phone
+
+iOS does not run a local HTML file from Files. Serve it on the LAN and open the address on the phone:
+
+```bash
+python -m http.server 8000 --directory data/m3/preview --bind 0.0.0.0
+```
+
+## What the hex view shows
+
+Hex height is `dem_mean_m` from the master table; colour is `dem_mean_m` or the M4 `risk_class`. Suppressed
+population (`pop_total_value` NULL) is counted apart in the drop summary, not as 0. The animated hex flow follows the D8 reaches through
+the res-9 cells they cross. `downstream_h3_id` (lowest neighbour by `dem_min_m`, the master_table contract) is shown
+in the tooltip. It isn't drawn, because on dead-flat polders it converges on hex-level sinks and draws "stars".
+
+## Aerial photo
+
+```bash
+python tools/preview/fetch_luchtfoto.py --like <dtm.tif> --out data/m3/preview/data/luchtfoto [--res 2]
+```
+
+Downloads the PDOK Luchtfoto WMS (`2025_ortho25`, open data, CC BY 4.0) over the DTM bounds into one GeoTIFF with a
+`_source_<res>m.json`, written tile by tile. 2 m is ~47 MB (42 requests); 0.75 m is 272 requests. `data/` is
+gitignored. There are two ways to use it:
+
+- **One file (`--aerial`):** the photo is embedded at 3 m. The preview is ~44 MB and opens with a double click.
+- **Served, sharp (`--aerial <0.75 m tif> --tiles-out <folder next to --out>`):** the photo is written as 8 x 8 chunk
+  textures in four sizes (512 to 4096 px, 0.75 m at the largest) and the page loads, per chunk, the size its place on
+  screen needs. The HTML stays ~23 MB. It needs http, because a page opened from `file://` may not load other local
+  files into WebGL textures (there it falls back to the elevation colours):
+
+```bash
+python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
+```
+
+  The server binds to 127.0.0.1 only. Any browser works.
+
+## Performance
+
+- **Terrain mesh:** adaptive (RTIN): triangles are split only where the surface is more than 0.2 m off their plane,
+  about 470k vertices instead of 1.72M. Built in the browser at load (~0.4 s).
+- **Water:** all drops of a stream network are one `DropsLayer` pass (a TripsLayer with a repeating trail) instead of
+  one pass per drop.
+- **Benchmark:** `NODE_PATH=data/m3/preview/node/node_modules node tools/preview/bench.js <preview.html>` measures
+  three phases at 4K (overview, city orbit, follow flight). `BENCH_UNCAPPED=1` lifts the 60 fps cap. Headless numbers
+  are for comparing two builds, not for absolute frame rates.
+- **In a real browser:** open the file with `#fps` for a frame-rate readout.
+- **Idle:** the render loop runs only while something moves (water playing with its overlay on, a follow flight) and
+  the tab is visible. Paused or hidden, nothing is drawn until the camera or a control changes.
+
+## Filters, analytics and sharing
+
+- **One filter state** (`filterState`: risk classes, a value range, an h3_id prefix) is shared by the legend and the
+  Analytics drawer. Cells that do not pass are dimmed to 12 %, not removed.
+- **Legend:** with the risk class shown, click a class to filter; the pill shows the count and `Clear filter` resets.
+- **Analytics drawer (tool bar):** impact of the passing cells (cells, residents, buildings), a histogram with a two-handle
+  range for the active indicator (for the risk class: the livability score behind it), the top 10 cells worst first
+  (ties: residents, then h3_id, with a tie note), a search by h3_id prefix, and a CSV export of the passing cells.
+  A missing value is never 0: a range leaves such cells out and the CSV keeps the field empty.
+- **H3 opacity (Overlays):** below 100 % the cells are a film over the ground photo and the buildings. At 100 %, or
+  with `Height: value`, they are the plain columns on the dark backdrop.
+- **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a
+  grey ramp get a ramp of their domain instead, with a note in the legend; the embedded data is not changed.
+- **Keys:** `R` reset the camera, `Space` play/pause, `2` / `3` the view, `Esc` close the inspector and stop a flight.
+- **Link:** the view, indicator, 2D/3D and selected cell are kept in the URL hash
+  (`#view=hex&ind=flood_domain_score&dim=2d&cell=<h3_id>`). Dev switches stay bare words in front: `#fps`, `#pdb`,
+  `#failbld` (forces the buildings decode to fail).
+- **Failures:** without WebGL, or when the context is lost, an overlay explains it and the panels keep working. If the
+  buildings fail to decode, the overlay row says so instead of showing a count.
+- **Smoke test:** `NODE_PATH=data/m3/preview/node/node_modules node tools/preview/smoke.js <preview.html | url> [shots dir]`
+  runs every control in headless Chrome (desktop, phone, live resize, no WebGL, lost context) and exits 1 on a failure.
+- Tried and dropped: buildings split into culled tiles were slower than the single mesh.

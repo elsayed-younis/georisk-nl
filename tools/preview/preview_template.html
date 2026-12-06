@@ -1,0 +1,1500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0d0e">
+<title>GeoRisk NL · Utrecht</title>
+<style>
+  :root {
+    --bg:#0c0d0e; --s1:#131517; --s2:#191c1f; --s3:#21252a; --line:#272b30; --line2:#33383e;
+    --text:#ecebe7; --muted:#a3a19b; --dim:#75736e; --brass:#d2b07a; --water:#9fcde6;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Helvetica Neue",Inter,Roboto,Arial,sans-serif;
+    --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
+    --sat:env(safe-area-inset-top,0px); --sar:env(safe-area-inset-right,0px);
+    --sab:env(safe-area-inset-bottom,0px); --sal:env(safe-area-inset-left,0px);
+    --rail:332px; --draw:0px; --th:36px; --nodata:#3a3f46;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text);
+    font:13px/1.45 var(--sans); -webkit-font-smoothing:antialiased; -webkit-text-size-adjust:100%; }
+  button { font:inherit; color:inherit; }
+  .num, .tab { font-variant-numeric:tabular-nums; }
+  #map { position:absolute; top:0; bottom:0; left:var(--rail); right:var(--draw); touch-action:none;
+    background:radial-gradient(100% 80% at 55% 45%, #16191b 0%, var(--bg) 70%); }
+
+  /* ---- rail ---- */
+  #rail { position:absolute; left:0; top:0; bottom:0; width:var(--rail); background:var(--s1); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; padding-left:var(--sal); }
+  #rail header { padding:22px 22px 16px; border-bottom:1px solid var(--line); }
+  .brand { display:flex; align-items:center; gap:8px; font-size:11.5px; color:var(--muted); letter-spacing:.02em; }
+  .brand svg { flex:none; }
+  #rail h1 { font:400 25px/1.15 var(--serif); margin:14px 0 6px; letter-spacing:-.005em; }
+  #rail .meta { color:var(--dim); font-size:12px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); margin-top:16px; border-top:1px solid var(--line); }
+  .stats div { padding:10px 0 0; }
+  .stats b { display:block; font-weight:500; font-size:16px; }
+  .stats span { color:var(--dim); font-size:10.5px; }
+  #scroll { flex:1; overflow:auto; padding:6px 0 10px; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  .sec { padding:14px 22px 4px; }
+  .sec h2 { font-size:11px; font-weight:600; color:var(--dim); margin:0 0 8px; letter-spacing:.04em; }
+  .switch { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line2); border-radius:5px; overflow:hidden; }
+  .switch button { background:transparent; border:0; padding:8px 0; color:var(--muted); cursor:pointer; min-height:34px; }
+  .switch button + button { border-left:1px solid var(--line2); }
+  .switch button.on { background:var(--s3); color:var(--text); }
+  .grp { margin:12px 0 2px; font-size:11px; color:var(--dim); display:flex; justify-content:space-between; }
+  .grp i { font-style:normal; }
+  .opt { display:flex; align-items:baseline; gap:10px; width:100%; text-align:left; background:none; border:0; padding:6px 8px;
+    margin:0 -8px; border-radius:4px; cursor:pointer; color:var(--muted); width:calc(100% + 16px); }
+  .opt:hover { background:var(--s2); color:var(--text); }
+  .opt.on { background:var(--s3); color:var(--text); }
+  .opt.on::before { content:""; width:3px; align-self:stretch; background:var(--brass); border-radius:2px; margin:-2px 0 -2px -4px; }
+  .opt span { flex:1; } .opt small { color:var(--dim); font-size:11px; white-space:nowrap; }
+  .chk { display:flex; align-items:center; gap:10px; padding:6px 0; color:var(--muted); cursor:pointer; }
+  .chk input { appearance:none; width:14px; height:14px; border:1px solid var(--line2); border-radius:3px; margin:0; display:grid; place-items:center; }
+  .chk input:checked { background:var(--text); border-color:var(--text); }
+  .chk input:checked::after { content:""; width:6px; height:3px; border:solid var(--bg); border-width:0 0 1.6px 1.6px; transform:rotate(-45deg) translate(1px,-1px); }
+  .chk em { margin-left:auto; font-style:normal; font-size:11px; color:var(--dim); }
+  .sw { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  #rail footer { border-top:1px solid var(--line); padding:12px 22px calc(14px + var(--sab)); font-size:10.5px; color:var(--dim); line-height:1.5; }
+  #rail footer p { margin:0 0 6px; }
+
+  /* ---- map furniture ---- */
+  .card { position:absolute; background:var(--s1); border:1px solid var(--line); border-radius:6px; }
+  #tools { top:calc(16px + var(--sat)); right:calc(16px + var(--sar) + var(--draw)); display:flex; align-items:center; gap:0;
+    flex-wrap:wrap; justify-content:flex-end; max-width:calc(100% - var(--rail) - var(--draw) - 32px); overflow:hidden; }
+  #tools > * { border-left:1px solid var(--line); }
+  #tools > *:first-child { border-left:0; }
+  #tools button { background:none; border:0; padding:0 13px; height:36px; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  #tools button.on, #tools button:hover { color:var(--text); }
+  #tools label { display:flex; align-items:center; gap:8px; padding:0 12px; height:36px; color:var(--muted); white-space:nowrap; }
+  #tools label b { color:var(--text); font-weight:500; min-width:24px; }
+  #tools input[type=range] { width:96px; accent-color:var(--text); }
+  #legend { left:calc(var(--rail) + 16px); bottom:calc(16px + var(--sab)); width:300px; padding:12px 14px 11px; }
+  #legend .t { font-weight:500; } #legend .u { color:var(--dim); font-size:11px; margin-left:6px; }
+  #legend .ramp { height:10px; border-radius:2px; margin:9px 0 4px; }
+  #legend .ticks { display:flex; justify-content:space-between; color:var(--dim); font-size:11px; }
+  #legend .cats { display:grid; grid-template-columns:1fr 1fr; gap:4px 12px; margin-top:8px; }
+  #legend .cat { display:flex; align-items:center; gap:7px; color:var(--muted); font-size:11.5px; }
+  #legend .cat i { width:10px; height:10px; border-radius:2px; flex:none; }
+  #legend .foot { display:flex; gap:14px; flex-wrap:wrap; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); color:var(--dim); font-size:11px; }
+  #legend .foot span { display:inline-flex; align-items:center; gap:6px; }
+  #legend .foot i { width:16px; height:2px; background:var(--water); display:inline-block; }
+  #legend .note { color:var(--dim); font-size:11px; margin-top:6px; }
+  #scale { right:calc(16px + var(--sar) + var(--draw)); bottom:calc(16px + var(--sab)); padding:8px 12px; display:flex; align-items:center; gap:14px; color:var(--muted); font-size:11px; }
+  #scale .bar { height:5px; border:1px solid var(--muted); border-top:0; }
+  #north { width:22px; height:22px; transition:transform .1s; }
+  #tip { position:absolute; pointer-events:none; background:var(--s2); border:1px solid var(--line2); border-radius:4px;
+    padding:6px 9px; font-size:11.5px; display:none; white-space:nowrap; z-index:5; color:var(--muted); }
+  #tip b { color:var(--text); font-weight:500; }
+
+  /* ---- inspector ---- */
+  #insp { top:calc(28px + var(--th) + var(--sat)); right:calc(16px + var(--sar) + var(--draw)); width:340px; max-height:calc(100% - 104px - var(--th) - var(--sat) - var(--sab));
+    overflow:auto; display:none; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  body.inspecting #insp { display:block; }
+  #insp .hd { padding:14px 16px 12px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--s1); z-index:1; }
+  #insp .hd h3 { margin:0; font:400 20px/1.2 var(--serif); }
+  #insp .hd .id { color:var(--dim); font:11px var(--mono); margin-top:3px; }
+  #insp .x { position:absolute; right:10px; top:10px; background:none; border:1px solid var(--line2); border-radius:4px; color:var(--muted);
+    width:30px; height:30px; cursor:pointer; }
+  .blk { padding:12px 16px; border-bottom:1px solid var(--line); }
+  .blk h4 { margin:0 0 8px; font-size:11px; color:var(--dim); font-weight:600; letter-spacing:.04em; }
+  .kv { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .kv b { display:block; font-size:16px; font-weight:500; } .kv span { font-size:10.5px; color:var(--dim); }
+  .badge { display:inline-flex; align-items:center; gap:7px; font-size:12px; margin-top:8px; color:var(--muted); }
+  .badge i { width:10px; height:10px; border-radius:2px; }
+  .row { display:grid; grid-template-columns:1fr auto; gap:2px 10px; padding:6px 0; border-top:1px solid var(--line); align-items:center; }
+  .row:first-of-type { border-top:0; }
+  .row .n { color:var(--muted); font-size:12px; } .row .v { font-size:12px; text-align:right; white-space:nowrap; }
+  .row .v small { color:var(--dim); }
+  .row .b { grid-column:1 / -1; height:3px; background:var(--s3); border-radius:2px; overflow:hidden; }
+  .row .b i { display:block; height:100%; }
+  .row .m { grid-column:1 / -1; font-size:10.5px; color:var(--dim); }
+  .fine { font-size:10.5px; color:var(--dim); margin-top:8px; }
+  .cls { display:flex; height:6px; border-radius:2px; overflow:hidden; margin:10px 0 4px; }
+
+  /* ---- filters, analytics drawer, toast, WebGL fallback ---- */
+  #legend button.cat { background:none; border:1px solid transparent; border-radius:4px; padding:2px 5px; margin:-3px -6px; cursor:pointer; text-align:left; }
+  #legend button.cat:hover { background:var(--s2); color:var(--text); }
+  #legend button.cat.on { border-color:var(--brass); background:var(--s3); color:var(--text); }
+  #legend .cats.filtering button.cat:not(.on) { opacity:.55; }
+  #legend .gov { color:var(--dim); font-size:11px; margin-top:6px; }
+  .fbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--brass); color:var(--brass); border-radius:10px; padding:1px 8px; font-size:11px; }
+  .lnk { background:none; border:0; padding:0; color:var(--water); cursor:pointer; font-size:11px; text-decoration:underline; }
+  .bad { color:#e58a6a; }
+  .rng { display:grid; grid-template-columns:1fr auto; align-items:center; gap:2px 10px; padding:8px 0 2px; color:var(--muted); }
+  .rng b { color:var(--text); font-weight:500; } .rng input { grid-column:1 / -1; width:100%; accent-color:var(--text); }
+  #drawer { position:absolute; top:0; right:0; bottom:0; width:320px; background:var(--s1); border-left:1px solid var(--line); display:none;
+    overflow:auto; z-index:3; padding-right:var(--sar); scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  body.analytics { --draw:320px; }
+  body.analytics #drawer { display:block; }
+  body.analytics #tools button { padding:0 9px; } body.analytics #tools label { padding:0 9px; } body.analytics #tools input[type=range] { width:64px; }
+  #drawer .hd { padding:18px 16px 12px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--s1); z-index:1; }
+  #drawer .hd h3 { margin:0; font:400 20px/1.2 var(--serif); }
+  #drawer .hd .id { color:var(--dim); font-size:11px; margin-top:3px; }
+  #drawer .x { position:absolute; right:10px; top:14px; background:none; border:1px solid var(--line2); border-radius:4px; color:var(--muted); width:30px; height:30px; cursor:pointer; }
+  .blk h4 span { font-weight:400; letter-spacing:0; margin-left:4px; }
+  .hist { display:flex; align-items:flex-end; gap:1px; height:54px; }
+  .hist i { flex:1; background:var(--s3); display:flex; align-items:flex-end; min-height:1px; border-radius:1px 1px 0 0; }
+  .hist i b { display:block; width:100%; border-radius:1px 1px 0 0; }
+  .dual { position:relative; height:22px; margin-top:2px; }
+  .dual::before { content:""; position:absolute; left:0; right:0; top:10px; height:2px; background:var(--line2); }
+  .dual input { position:absolute; left:0; top:0; width:100%; height:22px; margin:0; background:none; pointer-events:none; -webkit-appearance:none; appearance:none; }
+  .dual input::-webkit-slider-runnable-track { background:none; height:22px; }
+  .dual input::-moz-range-track { background:none; }
+  .dual input::-webkit-slider-thumb { -webkit-appearance:none; pointer-events:auto; width:14px; height:14px; margin-top:4px; border-radius:50%; background:var(--text); border:2px solid var(--s1); cursor:ew-resize; }
+  .dual input::-moz-range-thumb { pointer-events:auto; width:12px; height:12px; border-radius:50%; background:var(--text); border:2px solid var(--s1); cursor:ew-resize; }
+  .acts { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .btn { background:var(--s3); border:1px solid var(--line2); border-radius:5px; padding:6px 10px; color:var(--text); cursor:pointer; font-size:12px; }
+  .btn:hover { border-color:var(--muted); } .btn:disabled { opacity:.45; cursor:default; }
+  .trow { display:grid; grid-template-columns:20px 1fr auto; gap:0 8px; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line);
+    padding:6px 4px; cursor:pointer; color:var(--muted); align-items:baseline; }
+  .trow:first-child { border-top:0; } .trow:hover { background:var(--s2); color:var(--text); }
+  .trow .rk { color:var(--dim); font-size:11px; } .trow .hid { font:11px var(--mono); color:var(--text); overflow:hidden; text-overflow:ellipsis; }
+  .trow .tv { font-size:12px; color:var(--text); white-space:nowrap; } .trow small { grid-column:2 / -1; color:var(--dim); font-size:10.5px; }
+  #asearch { width:100%; background:var(--s2); border:1px solid var(--line2); border-radius:5px; padding:7px 9px; color:var(--text); font:12px var(--mono); }
+  #asearch:focus { outline:none; border-color:var(--brass); }
+  #toast { position:fixed; left:50%; bottom:calc(20px + var(--sab)); transform:translate(-50%, 8px); padding:8px 14px; z-index:20; opacity:0; pointer-events:none;
+    transition:opacity .18s, transform .18s; background:var(--s2); border-color:var(--line2); white-space:nowrap; }
+  #toast.show { opacity:1; transform:translate(-50%, 0); } #toast.err { border-color:#e58a6a; color:#f0b29c; }
+  #glerr { position:absolute; top:0; bottom:0; left:var(--rail); right:var(--draw); display:none; align-items:center; justify-content:center; padding:24px; z-index:2; pointer-events:none; }
+  #glerr.show { display:flex; }
+  #glerr > div { max-width:420px; background:var(--s1); border:1px solid var(--line2); border-radius:8px; padding:22px 24px; pointer-events:auto; text-align:center; }
+  #glerr h3 { margin:0 0 8px; font:400 21px/1.2 var(--serif); } #glerr p { margin:0 0 6px; color:var(--muted); } #glerr code { color:var(--dim); font:11px var(--mono); }
+  #glerr .btn { margin-top:10px; }
+
+  /* ---- phone ---- */
+  #sheetbtn { display:none; }
+  @media (max-width: 720px) {
+    :root { --rail:0px; }
+    #map { left:0; }
+    #rail { top:auto; width:auto; right:0; height:62vh; transform:translateY(calc(100% - 118px - var(--sab))); transition:transform .25s ease;
+      border-right:0; border-top:1px solid var(--line); border-radius:12px 12px 0 0; padding-right:var(--sar); z-index:4; }
+    body.sheet #rail { transform:none; }
+    #rail header { padding:10px 16px 10px; }
+    #rail header .grab { width:36px; height:4px; border-radius:2px; background:var(--line2); margin:0 auto 10px; }
+    #rail h1 { font-size:19px; margin:8px 0 2px; padding-right:84px; }
+    #rail .meta { display:none; } .stats { display:none; }
+    #sheetbtn { display:block; position:absolute; right:14px; top:26px; background:var(--s3); border:1px solid var(--line2); border-radius:5px;
+      color:var(--text); padding:6px 11px; cursor:pointer; }
+    .sec { padding:12px 16px 4px; }
+    #rail footer { padding:10px 16px calc(12px + var(--sab)); }
+    body.analytics { --draw:0px; }
+    #tools { left:calc(10px + var(--sal)); right:calc(10px + var(--sar)); top:calc(10px + var(--sat)); justify-content:space-between; max-width:none; }
+    #tools button { padding:0 9px; } #tools label { padding:0 8px; flex:1; } #tools input[type=range] { width:100%; min-width:50px; }
+    #tools .wide { display:none; }
+    #legend { left:calc(10px + var(--sal)); right:auto; top:calc(20px + var(--th) + var(--sat)); bottom:auto; width:min(200px, 56vw); padding:8px 10px; font-size:11.5px; }
+    #legend .ramp { height:7px; margin:6px 0 3px; }
+    #legend .foot, #legend .note { display:none; } #legend .cats { grid-template-columns:1fr; gap:3px; }
+    #scale { right:calc(10px + var(--sar)); top:calc(20px + var(--th) + var(--sat)); bottom:auto; padding:6px 8px; gap:8px; }
+    #insp { top:auto; left:0; right:0; bottom:0; width:auto; max-height:56vh; border-radius:12px 12px 0 0; z-index:6; padding-bottom:var(--sab); }
+    .kv b { font-size:15px; }
+    #legend .gov { font-size:10px; margin-top:4px; }
+    #drawer { top:auto; left:0; width:auto; max-height:62vh; border-left:0; border-top:1px solid var(--line); border-radius:12px 12px 0 0; z-index:7; padding-bottom:var(--sab); }
+    #glerr { left:0; right:0; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<aside id="rail">
+  <header>
+    <div class="grab"></div>
+    <div class="brand"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 13.9 4.6v6.8L8 14.8 2.1 11.4V4.6Z" fill="none" stroke="#d2b07a" stroke-width="1.3"/><path d="M4.2 9.6c1.3-1 2.5-1 3.8 0s2.5 1 3.8 0" fill="none" stroke="#9fcde6" stroke-width="1.3"/></svg>GeoRisk NL</div>
+    <h1 id="title"></h1>
+    <div class="meta" id="meta"></div>
+    <div class="stats" id="stats"></div>
+    <button id="sheetbtn">Layers</button>
+  </header>
+  <div id="scroll">
+    <div class="sec"><h2>VIEW</h2>
+      <div class="switch" id="view"><button data-v="terrain" class="on">Terrain</button><button data-v="hex">H3 cells</button></div>
+    </div>
+    <div class="sec" id="indsec"><h2>COLOUR CELLS BY</h2><div id="inds"></div></div>
+    <div class="sec"><h2>OVERLAYS</h2><div id="ovl"></div></div>
+  </div>
+  <footer id="foot"></footer>
+</aside>
+
+<div id="tools" class="card">
+  <div class="switch" style="border:0;border-radius:0;display:flex" id="dim"><button data-v="3d" class="on">3D</button><button data-v="2d">2D</button></div>
+  <label>Relief <b id="exv">×8</b><input id="ex" type="range" min="1" max="40" value="8" aria-label="Vertical exaggeration"></label>
+  <button id="ground" class="wide" title="Ground: aerial photo (PDOK Luchtfoto) or shaded elevation">Ground: photo</button>
+  <button id="extrude" class="wide" title="Cell height: terrain or the selected value">Height: terrain</button>
+  <button id="follow" class="wide" title="After a click, fly the camera along the water to its outlet (Esc stops)">Follow: on</button>
+  <button id="play" title="Play or pause the water animation (Space)">Pause</button>
+  <button id="reset" title="Fly back to the opening view (R)">Reset</button>
+  <button id="ana" title="Filters, top cells, search and CSV export">Analytics</button>
+  <button id="snap" class="wide" title="Save the current view as a 3840 px wide PNG">Save 4K</button>
+</div>
+<div id="glerr" role="alert"><div><h3>3D view unavailable</h3><p id="glmsg"></p><p>The panels, legend and analytics still work. Turning on hardware acceleration or trying another browser usually fixes this.</p><code id="glcode"></code><br><button class="btn" id="glreload">Reload</button></div></div>
+
+<div id="legend" class="card"></div>
+<div id="scale" class="card"><div><div class="bar" id="sbar"></div><div id="slab" class="tab"></div></div>
+  <svg id="north" viewBox="0 0 22 22" aria-label="North"><path d="M11 2 15 14 11 11.6 7 14Z" fill="#ecebe7"/><text x="11" y="21" text-anchor="middle" font-size="6.5" fill="#a3a19b" font-family="-apple-system,sans-serif">N</text></svg></div>
+
+<div id="insp" class="card"><div class="hd"><h3 id="ih"></h3><div class="id" id="iid"></div><button class="x" id="ix" aria-label="Close">✕</button></div><div id="ib"></div></div>
+<div id="tip"></div>
+<aside id="drawer" aria-label="Analytics">
+  <div class="hd"><h3>Analytics</h3><div class="id" id="akey"></div><button class="x" id="ax" aria-label="Close analytics">✕</button></div>
+  <div class="blk"><h4>FILTERED IMPACT</h4><div class="kv" id="asum"></div><div class="cls" id="acls"></div><div class="fine" id="aclst" style="margin-top:2px"></div><div class="fine" id="ahint"></div></div>
+  <div class="blk"><h4>RANGE FILTER<span id="arlab"></span></h4><div class="hist" id="ahist"></div>
+    <div class="dual"><input id="rlo" type="range" min="0" max="200" value="0" aria-label="Range minimum"><input id="rhi" type="range" min="0" max="200" value="200" aria-label="Range maximum"></div>
+    <div class="ticks tab" style="display:flex;justify-content:space-between;color:var(--dim);font-size:11px"><span id="rlov"></span><span id="rhiv"></span></div>
+    <div class="fine" id="arnote"></div>
+    <div class="acts"><button class="btn" id="rreset">Reset filter</button><button class="btn" id="acsv">Export filtered CSV</button></div></div>
+  <div class="blk"><h4>TOP 10 CELLS<span id="atdir"></span></h4><div class="fine" id="atie" style="margin:0 0 6px"></div><div id="atop"></div></div>
+  <div class="blk"><h4>FIND A CELL</h4><input id="asearch" type="search" autocomplete="off" spellcheck="false" aria-label="Find a cell by h3_id prefix"><div class="fine" id="ahitn"></div><div id="ahits"></div></div>
+</aside>
+<div id="toast" class="card" role="status" aria-live="polite"></div>
+
+<script>/*__DECK__*/</script>
+<script>
+const D = /*__DATA__*/null;
+const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, ScatterplotLayer, LightingEffect, AmbientLight,
+       DirectionalLight, LinearInterpolator, WebMercatorViewport} = deck;
+const [W, S, E, N] = D.bounds;
+const M4 = D.m4, IND = D.ind || {};
+// The hash carries dev switches as bare words (#fps: frame-rate readout, #pdb: old drawing-buffer mode,
+// #failbld: force the buildings decode to fail) and the shareable state as key=value pairs.
+function parseHash(h) {
+  const dev = [], kv = {};
+  h.replace(/^#/, '').split(/[&,]/).forEach(t => {
+    if (!t) return; const i = t.indexOf('=');
+    if (i < 0) dev.push(t); else { try { kv[t.slice(0, i)] = decodeURIComponent(t.slice(i + 1)); } catch (e) { /* malformed value: ignore */ } }
+  });
+  return {dev, kv};
+}
+const HASH = parseHash(location.hash), DEV = new Set(HASH.dev);
+const state = {mode: 'terrain', dim: '3d', ex: 8, run: true, t: 0, ind: M4 ? 'risk_class' : 'elevation', hexop: 0.85,
+               extrude: 'terrain', ground: (D.texA || (D.tiles && location.protocol !== 'file:')) && window.innerWidth >= 720 ? 'photo' : 'relief', trace: null, cell: null, ovl: {flow: true, outlets: true, services: false, bld: true}};
+const fmt = (x, d = 0) => x == null || Number.isNaN(x) ? '–' :
+  Number(x).toLocaleString('en-US', {maximumFractionDigits: d, minimumFractionDigits: d});
+const $ = id => document.getElementById(id);
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+
+// ---- colour rules (M4 product.json visualization_rule; scores share the M4 risk colours) ---------------------------
+const RAMPS = {
+  'yellow->red': ['#fff4d2', '#fdd08a', '#f69a56', '#dc5a3a', '#a3242a'],
+  'grey': ['#ecebe7', '#bdbcb6', '#8f8e89', '#62615d', '#383734'],
+  'green': ['#eef3e2', '#c4dba5', '#8dbd6f', '#4f8f47', '#235b2c'],
+  'blue': ['#eaf2f7', '#b5d3e6', '#77abcf', '#3c7eb2', '#164e81'],
+  'yellow->purple': ['#fbf3c8', '#ebc27c', '#c8837b', '#915089', '#4a2a6b'],
+  'orange': ['#fdf0e0', '#f8c98f', '#ef9a4c', '#cf6a22', '#8f3f0d'],
+  'teal': ['#e5f4f1', '#a7dad0', '#61b4a7', '#2b847b', '#0e5650'],
+  'brown': ['#f2ebe0', '#d8c3a2', '#b48f63', '#87603a', '#57391e'],
+  'purple': ['#f1ecf6', '#cdbfe2', '#a18ac8', '#7256a6', '#43287a'],
+};
+const CLASSES = ['low', 'moderate', 'elevated', 'high', 'unknown'];
+// One neutral dark grey for every "no value" and for the unknown class: it reads apart from the page background and
+// from any real value, 0 included. The embedded M4 colours are left as they are; this is a display override.
+const NODATA = '#3a3f46';
+const RC = M4 ? {...M4.colors, unknown: NODATA} : {};
+const RISK = M4 ? Object.fromEntries(CLASSES.map(k => [k, rgb(RC[k] || NODATA)])) : {};
+const SCORE_RAMP = M4 ? ['high', 'elevated', 'moderate', 'low'].map(k => RC[k]) : RAMPS.brown;
+const rcOf = i => D.hexes[i].rc || 'unknown';
+// Where the M4 rule asks for a grey ramp, the preview uses a ramp of the indicator's domain instead: grey values
+// could not be told from "no value" on this dark map.
+const DOMAIN_RAMP = {heat: 'orange', flood: 'blue', air: 'yellow->purple', access: 'teal', green: 'green'};
+const domainOf = k => D.m4domains ? (Object.entries(D.m4domains).find(([, ids]) => ids.includes(k)) || [null])[0] : null;
+function ruleOf(k) {
+  const r = (IND[k] && IND[k].rule || '').toLowerCase();
+  // the ramp is named in the first clause; later clauses ("NaN = grey") describe missing values, not the ramp
+  const named = ['yellow->red', 'yellow->purple', 'grey', 'green', 'blue', 'orange', 'teal', 'brown', 'purple']
+    .find(n => r.split(';')[0].includes(n)) || 'grey';
+  const name = named === 'grey' ? (DOMAIN_RAMP[domainOf(k)] || 'brown') : named;
+  return {ramp: k.endsWith('_score') ? SCORE_RAMP : RAMPS[name], swapped: named === 'grey' && !k.endsWith('_score'), log: r.includes('log scale'),
+          zeroWhite: r.includes('0 = white'), hatched: r.includes('hatched'), text: IND[k] && IND[k].rule};
+}
+function pct(arr, q) { const a = arr.filter(v => v != null).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : 0; }
+const SCALE = {};
+function scaleOf(k) {
+  if (SCALE[k]) return SCALE[k];
+  const e = IND[k], r = ruleOf(k), f = r.log ? (v => Math.log10(Math.max(v, 1))) : (v => v);
+  const score = k.endsWith('_score');
+  const lo = score ? 0 : f(pct(e.vals, 0.02)), hi = score ? 1 : f(pct(e.vals, 0.98));
+  return (SCALE[k] = {...r, f, lo, hi, cols: r.ramp.map(rgb)});
+}
+function rampAt(cols, t) {
+  t = Math.min(1, Math.max(0, t)) * (cols.length - 1); const i = Math.min(cols.length - 2, Math.floor(t)), f = t - i;
+  return cols[i].map((c, j) => Math.round(c + (cols[i + 1][j] - c) * f));
+}
+const pal = D.palette;
+function elevColor(z) {
+  if (z == null) return [60, 64, 62];
+  const t = Math.pow(Math.min(1, Math.max(0, (z - D.zmin) / (D.zmax - D.zmin))), 0.55);
+  for (let i = 1; i < pal.length; i++) if (t <= pal[i][0]) {
+    const [a, ca] = pal[i - 1], [b, cb] = pal[i], f = (t - a) / (b - a);
+    return ca.map((c, k) => Math.round(c + (cb[k] - c) * f));
+  }
+  return pal[pal.length - 1][1];
+}
+const NODATA_RGB = rgb(NODATA);
+function colorOfValue(k, v) {                    // colour of a raw value of indicator k (or of elevation)
+  if (k === 'elevation') return v == null ? NODATA_RGB : elevColor(v);
+  if (v == null) return NODATA_RGB;
+  const s = scaleOf(k);
+  if (s.zeroWhite && v === 0) return [255, 255, 255];
+  return rampAt(s.cols, (s.f(v) - s.lo) / ((s.hi - s.lo) || 1));
+}
+const numVal = (k, i) => k === 'elevation' ? D.hexes[i].z : IND[k].vals[i];
+function valueColor(k, i) {
+  if (k === 'risk_class') return RISK[rcOf(i)] || RISK.unknown;
+  return colorOfValue(k, numVal(k, i));
+}
+function value01(k, i) {                         // 0..1 along the legend, for extrusion
+  if (k === 'elevation' || k === 'risk_class') return null;
+  const s = scaleOf(k), v = IND[k].vals[i];
+  return v == null ? 0 : Math.min(1, Math.max(0, (s.f(v) - s.lo) / ((s.hi - s.lo) || 1)));
+}
+const unitOf = k => k === 'photo' ? '' : k === 'elevation' ? 'm NAP' : k === 'risk_class' ? '' : IND[k].unit;
+const labelOf = k => k === 'photo' ? 'Aerial photo 2025' : k === 'elevation' ? 'Ground elevation' : k === 'risk_class' ? 'Livability risk class' : IND[k].label;
+const digits = k => { const vs = IND[k].vals.filter(v => v != null); const m = Math.max(...vs.map(Math.abs));
+  return m >= 100 ? 0 : m >= 10 ? 1 : 2; };
+const fmtv = (k, v) => v == null ? '–' : IND[k].unit === '0..1' ? fmt(v * 100, 0) + ' %' : fmt(v, digits(k));
+const unitTxt = k => { const u = unitOf(k); return u === '0..1' ? '%' : u === '0..1 (1 = best)' ? '0–1, 1 = best' : u; };
+
+// ---- static text ----------------------------------------------------------------------------------------------------
+const areaKm2 = D.qa.area_km2;
+$('title').textContent = 'Where water goes, and who lives there';
+$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · AHN 5 m`;
+$('stats').innerHTML = [[fmt(D.qa.km), 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), 'outlets'],
+  [M4 ? fmt(D.hexes.filter(h => h.rc === 'elevated' || h.rc === 'high').length) : '–', 'cells at risk']]
+  .map(([n, l]) => `<div><b class="num">${n}</b><span>${l}</span></div>`).join('');
+const DOMAIN_NAMES = {heat: 'Heat', flood: 'Flooding', air: 'Air quality', access: 'Access to care', green: 'Greenery'};
+(function buildIndicatorList() {
+  const groups = [['Overview', ['risk_class', 'livability_score', 'flood_domain_score', 'elevation']]];
+  const seen = new Set(groups[0][1]);
+  if (D.m4domains) for (const [d, ids] of Object.entries(D.m4domains)) {
+    const list = ids.filter(k => IND[k]); list.forEach(k => seen.add(k));
+    if (list.length) groups.push([DOMAIN_NAMES[d] || d, list]);
+  }
+  const ctx = Object.keys(IND).filter(k => !seen.has(k));
+  if (ctx.length) groups.push(['Context (not scored)', ctx]);
+  $('inds').innerHTML = groups.map(([g, ks]) => `<div class="grp"><span>${g}</span></div>` + ks
+    .filter(k => k === 'elevation' || (k === 'risk_class' ? !!M4 : !!IND[k]))
+    .map(k => `<button class="opt" data-k="${k}"><span>${labelOf(k)}</span><small>${unitTxt(k)}</small></button>`).join('')).join('');
+})();
+const SVC = {hospital: ['Hospitals', '#e8eaec'], pharmacy: ['Pharmacies', '#9fd6b0'], school: ['Schools', '#d2b07a'],
+             grocery: ['Groceries', '#c9a7d8'], green_space: ['Green spaces (OSM)', '#8dbd6f']};
+const svcN = {}; (D.services || []).forEach(s => { svcN[s[2]] = (svcN[s[2]] || 0) + 1; });
+state.svc = new Set(['hospital']);
+$('ovl').innerHTML =
+  (D.bld ? `<label class="chk" title="3D layer: the 3D BAG footprints above the preview's size cut-off that have a height. Master table: n_buildings summed over all cells."><input type="checkbox" data-o="bld" checked><span>Buildings, real height</span><em id="bldst">loading…</em></label>` +
+    `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
+  `<label class="chk"><input type="checkbox" data-o="flow" checked><span>Water flow paths</span><em>${fmt(D.qa.km)} km</em></label>` +
+  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>Outlets</span><em>${D.outlets.length}</em></label>` : '') +
+  Object.keys(SVC).filter(k => svcN[k]).map(k => `<label class="chk"><input type="checkbox" data-s="${k}" ${state.svc.has(k) ? 'checked' : ''}>` +
+    `<span><i class="sw" style="background:${SVC[k][1]}"></i>&nbsp; ${SVC[k][0]}</span><em>${svcN[k]}</em></label>`).join('') +
+  `<label class="rng"><span>H3 opacity</span><b id="opv" class="num">85%</b><input id="hexop" type="range" min="10" max="100" step="5" value="85" aria-label="H3 cell opacity"></label>` +
+  `<div class="fine" style="margin:0 0 6px">Below 100 % the ground and the buildings show through the cells.</div>`;
+const NB_TOTAL = D.hexes.some(h => h.nb != null) ? D.hexes.reduce((a, h) => a + (h.nb || 0), 0) : null;
+const src = D.sources || {};
+$('foot').innerHTML =
+  `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>` +
+  `<details><summary style="cursor:pointer;color:var(--muted)">Sources and licences</summary><p style="margin-top:6px">Data: AHN (CC0) · BGT/TOP10NL water (CC BY 4.0) · CBS population (CC BY 4.0) · 3D BAG (CC BY 4.0) · OpenStreetMap contributors (ODbL) · Copernicus.${src.aerial ? ' Aerial photo: ' + src.aerial + '.' : ''}` +
+  ` Runs: M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
+
+// ---- geometry helpers -----------------------------------------------------------------------------------------------
+const ex = () => state.dim === '2d' ? 0.02 : state.ex;
+const WIDTH = [0, 0.8, 1.2, 1.9, 2.8, 3.8, 4.8];
+const width = o => WIDTH[Math.min(o, WIDTH.length - 1)];
+const lift = () => (1.2 + ERR) * ex() + 1.5;      // clears the mesh's own ERR too
+const pathZ = p => { const e = ex(), l = lift(); return p.map(([x, y, z]) => [x, y, z * e + l]); };
+const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false}, ADD_Z = ADD, ADD_TOP = {...ADD, depthTest: false};
+const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
+const LON0 = (W + E) / 2, LAT0 = (S + N) / 2;
+const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
+const BASE = D.zmin - 18;
+const HEXC = D.hexes.map(h => { let x = 0, y = 0; h.poly.forEach(([a, b]) => { x += a; y += b; }); return [x / h.poly.length, y / h.poly.length]; });
+// Below 100 % opacity the cells become a film laid over the real ground (photo, relief, buildings) at each cell's
+// mean height. Value-height columns are a chart of their own and keep the plain backdrop.
+const under = () => state.mode === 'hex' && state.hexop < 1 && !(state.dim === '3d' && state.extrude === 'value');
+const groundOn = () => state.mode === 'terrain' || under();
+const hexTop = (i) => {
+  if (under()) return (D.hexes[i].z ?? D.zmin) * ex() + lift() + 2;
+  if (state.dim !== '3d') return 0;
+  if (state.extrude === 'value' && state.mode === 'hex') {
+    if (!mask()[i]) return 40;                   // filtered-out columns lie flat, so they hide nothing
+    const t = value01(state.ind, i); if (t != null) return 40 + t * 1400;
+  }
+  return ((D.hexes[i].z ?? D.zmin) - D.zmin + 0.5) * ex() + (T_HIT(i) ? 90 : 0);   // the water's cells stand up
+};
+const T_HIT = i => state.trace && !state.trace.miss && state.trace.hit.has(i);
+
+// ---- terrain block: smooth surface + side walls (metres around the centre, z scaled per frame) ---------------------
+// LOWQ is decided once at load (mesh density and photo chunks cannot be rebuilt cheaply); NARROW follows the window.
+const LOWQ = window.innerWidth <= 720;
+let NARROW = LOWQ;
+let MGRID = null, TCH = null, TWALL = null;
+// Ground photo as on-demand chunk textures (build_preview.py --tiles-out). Needs http: a page opened from file://
+// may not put other local files into WebGL textures, so there the elevation colours are used instead.
+const TL = D.tiles && location.protocol !== 'file:' && !LOWQ ? D.tiles : null;
+// Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
+// metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
+const ERR = LOWQ ? 0.6 : 0.2;
+const MESH = (() => {
+  const g0 = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
+  MGRID = {g: g0, gw: D.gw, gh: D.gh, b: D.gbounds};
+  const [w0, s0, e0, n0] = D.gbounds, GW = D.gw, GH = D.gh;
+  const GS = LOWQ ? 1025 : 2049, M = GS - 1, t = new Float32Array(GS * GS);     // RTIN needs a 2^k + 1 square
+  for (let r = 0; r < GS; r++) {
+    const fy = r / M * (GH - 1), r0 = Math.min(GH - 2, fy | 0), v = fy - r0;
+    for (let c = 0; c < GS; c++) {
+      const fx = c / M * (GW - 1), c0 = Math.min(GW - 2, fx | 0), u = fx - c0, i = r0 * GW + c0;
+      t[r * GS + c] = (g0[i] * (1 - u) + g0[i + 1] * u) * (1 - v) + (g0[i + GW] * (1 - u) + g0[i + GW + 1] * u) * v;
+    }
+  }
+  // error of every possible split point, children before parents
+  const err = new Float32Array(GS * GS), nT = M * M * 2 - 2, nParent = nT - M * M;
+  for (let i = nT - 1; i >= 0; i--) {
+    let id = i + 2, ax = 0, ay = 0, bx = 0, by = 0, cx = 0, cy = 0;
+    if (id & 1) { bx = by = cx = M; } else { ax = ay = cy = M; }
+    while ((id >>= 1) > 1) {
+      const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+      if (id & 1) { bx = ax; by = ay; ax = cx; ay = cy; } else { ax = bx; ay = by; bx = cx; by = cy; }
+      cx = mx; cy = my;
+    }
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1, mi = my * GS + mx;
+    let e1 = Math.abs((t[ay * GS + ax] + t[by * GS + bx]) / 2 - t[mi]);
+    if (i < nParent) {
+      const px = mx + my - ay, py = my + ax - mx;
+      e1 = Math.max(e1, err[((ay + py) >> 1) * GS + ((ax + px) >> 1)], err[((by + py) >> 1) * GS + ((bx + px) >> 1)]);
+    }
+    if (e1 > err[mi]) err[mi] = e1;
+  }
+  const CH = TL ? M / TL.k : 0;
+  const vid = new Int32Array(GS * GS).fill(-1), vx = [], tri = [];
+  const V = (x, y) => { const k = y * GS + x; let v = vid[k]; if (v < 0) { v = vid[k] = vx.length; vx.push(k); } return v; };
+  const split = (ax, ay, bx, by, cx, cy) => {
+    const mx = (ax + bx) >> 1, my = (ay + by) >> 1;
+    // with chunk textures no triangle may cross a chunk border: split until it fits one chunk (CH cells)
+    if (Math.abs(ax - cx) + Math.abs(ay - cy) > 1 && (err[my * GS + mx] > ERR || (CH && Math.max(Math.abs(ax - bx), Math.abs(ay - by)) > CH))) {
+      split(cx, cy, ax, ay, mx, my); split(bx, by, cx, cy, mx, my);
+    } else {
+      const a = V(ax, ay), b = V(bx, by), c = V(cx, cy);                       // counter-clockwise seen from above
+      if ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0) tri.push(a, b, c); else tri.push(a, c, b);
+    }
+  };
+  split(0, 0, M, M, M, 0); split(M, M, 0, 0, 0, M);
+  const ring = [];                                                             // border vertices, clockwise from NW
+  for (let c = 0; c <= M; c++) if (vid[c] >= 0) ring.push(c);
+  for (let r = 1; r <= M; r++) if (vid[r * GS + M] >= 0) ring.push(r * GS + M);
+  for (let c = M - 1; c >= 0; c--) if (vid[M * GS + c] >= 0) ring.push(M * GS + c);
+  for (let r = M - 1; r > 0; r--) if (vid[r * GS] >= 0) ring.push(r * GS);
+  const nTop = vx.length, NVT = nTop + ring.length * 2;
+  const pos = new Float32Array(NVT * 3), uv = new Float32Array(NVT * 2), nor = new Float32Array(NVT * 3);
+  const dx = (e0 - w0) / M * MX, dy = (n0 - s0) / M * MY, vWall = (D.texRows + 1) / (D.texRows + 2);
+  const lonAt = c => w0 + (e0 - w0) * c / M, latAt = r => n0 - (n0 - s0) * r / M;
+  for (let i = 0; i < nTop; i++) {
+    const k = vx[i], r = (k / GS) | 0, c = k - r * GS, lon = lonAt(c), lat = latAt(r);
+    pos[i * 3] = (lon - LON0) * MX; pos[i * 3 + 1] = (lat - LAT0) * MY; pos[i * 3 + 2] = t[k];
+    uv[i * 2] = (lon - W) / (E - W); uv[i * 2 + 1] = (N - lat) / (N - S) * D.texRows / (D.texRows + 2);
+    const cl = Math.max(c - 2, 0), cr = Math.min(c + 2, M), ru = Math.max(r - 2, 0), rd = Math.min(r + 2, M);
+    const nx = -(t[r * GS + cr] - t[r * GS + cl]) / ((cr - cl) * dx), ny = (t[ru * GS + c] - t[rd * GS + c]) / ((rd - ru) * dy);
+    const l = Math.hypot(nx, ny, 1);
+    nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = 1 / l;
+  }
+  ring.forEach((k, j) => {
+    const r = (k / GS) | 0, c = k - r * GS, x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY;
+    const nx = c === 0 ? -1 : c === M ? 1 : 0, ny = r === 0 ? 1 : r === M ? -1 : 0, l = Math.hypot(nx, ny) || 1;
+    for (const [q, zz] of [[0, t[k]], [1, BASE]]) {
+      const i = nTop + j * 2 + q;
+      pos.set([x, y, zz], i * 3); uv.set([0.5, vWall], i * 2); nor.set([nx / l, ny / l, 0], i * 3);
+    }
+  });
+  const idx = new Uint32Array(tri.length + ring.length * 6); idx.set(tri);
+  let k = tri.length;
+  for (let j = 0; j < ring.length; j++) {
+    const a = nTop + j * 2, b = nTop + ((j + 1) % ring.length) * 2;
+    idx.set([a, a + 1, b, b, a + 1, b + 1], k); k += 6;
+  }
+  window.__mesh = {vertices: nTop, triangles: tri.length / 3, full: GW * GH};
+  if (TL) {                                       // the same triangles, grouped per chunk with chunk-local texture uv
+    const K = TL.k, buckets = Array.from({length: K * K}, () => []), loc = new Int32Array(nTop).fill(-1);
+    for (let i = 0; i < tri.length; i += 3) {
+      const a = vx[tri[i]], b = vx[tri[i + 1]], c = vx[tri[i + 2]];
+      const col = ((a % GS) + (b % GS) + (c % GS)) / 3, row = (((a / GS) | 0) + ((b / GS) | 0) + ((c / GS) | 0)) / 3;
+      buckets[Math.min(K - 1, (col / CH) | 0) + K * Math.min(K - 1, (row / CH) | 0)].push(tri[i], tri[i + 1], tri[i + 2]);
+    }
+    TCH = buckets.map((t, ci) => {
+      const cx = ci % K, cy = (ci / K) | 0, ids = [], ix = new Uint32Array(t.length);
+      for (let j = 0; j < t.length; j++) { let l = loc[t[j]]; if (l < 0) { l = loc[t[j]] = ids.length; ids.push(t[j]); } ix[j] = l; }
+      const cp = new Float32Array(ids.length * 3), cn = new Float32Array(ids.length * 3), cu = new Float32Array(ids.length * 2);
+      let zs = 0;
+      ids.forEach((g, l) => {
+        cp.set(pos.subarray(g * 3, g * 3 + 3), l * 3); cn.set(nor.subarray(g * 3, g * 3 + 3), l * 3);
+        const q = vx[g], r = (q / GS) | 0, c = q - r * GS;
+        cu[l * 2] = (c - cx * CH) / CH; cu[l * 2 + 1] = (r - cy * CH) / CH; zs += pos[g * 3 + 2]; loc[g] = -1;
+      });
+      return {cx, cy, box: [lonAt(cx * CH), latAt((cy + 1) * CH), lonAt((cx + 1) * CH), latAt(cy * CH)], zmid: zs / Math.max(ids.length, 1),
+              lod: -1, want: 0, pri: 0, busy: false, img: null,
+              mesh: {attributes: {POSITION: {value: cp, size: 3}, NORMAL: {value: cn, size: 3}, TEXCOORD_0: {value: cu, size: 2}},
+                     indices: {value: ix, size: 1}}};
+    });
+    const nw = ring.length * 2, wi = new Uint32Array(ring.length * 6);
+    for (let j = 0; j < wi.length; j++) wi[j] = idx[tri.length + j] - nTop;
+    TWALL = {attributes: {POSITION: {value: pos.slice(nTop * 3), size: 3}, NORMAL: {value: nor.slice(nTop * 3), size: 3},
+                          TEXCOORD_0: {value: new Float32Array(nw * 2), size: 2}}, indices: {value: wi, size: 1}};
+  }
+  return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
+          indices: {value: idx, size: 1}};
+})();
+const TERRAIN = [{p: [LON0, LAT0, 0]}];
+
+// ---- layers ---------------------------------------------------------------------------------------------------------
+// Layers whose inputs did not change are handed back as the same instance, so deck skips them; only the moving
+// drops are rebuilt every frame. Anything left unused after a pass is dropped from the cache.
+const KEPT = new Map(); let USED = new Set();
+function keep(id, deps, make) {
+  const k = JSON.stringify(deps), c = KEPT.get(id);
+  USED.add(id);
+  if (c && c.k === k) return c.l;
+  const l = make(); KEPT.set(id, {k, l}); return l;
+}
+// A TripsLayer whose trail repeats every `period`: one pass draws every drop along a stream, where a plain
+// TripsLayer needs one full pass per drop.
+class DropsLayer extends TripsLayer {
+  getShaders() {
+    const sh = super.getShaders();
+    sh.inject = {...sh.inject,
+      'fs:#decl': sh.inject['fs:#decl'] + '\nuniform float period;\n',
+      'fs:#main-start': 'if (mod(currentTime - vTime, period) > trailLength) { discard; }',
+      'fs:DECKGL_FILTER_COLOR': 'color.a *= 1.0 - mod(currentTime - vTime, period) / trailLength;'};
+    return sh;
+  }
+  draw(params) {
+    params.uniforms = {...params.uniforms, period: this.props.period};
+    super.draw(params);
+  }
+}
+DropsLayer.layerName = 'DropsLayer';
+DropsLayer.defaultProps = {period: 1000};
+function waterLayers(id, data, getPath, timeScale, hmax, film) {
+  const e = ex(), L = [], ut = {getPath: [e, state.dim, state.extrude, state.ind, !!film]};
+  const ADD = film ? ADD_TOP : ADD_Z;
+  L.push(keep(id + '-halo', ut, () => new PathLayer({id: id + '-halo', data, getPath, getColor: [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
+    widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})));
+  L.push(keep(id + '-core', ut, () => new PathLayer({id: id + '-core', data, getPath, getColor: [178, 218, 240, 175], getWidth: d => width(d.o),
+    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams',
+    parameters: ADD, updateTriggers: ut})));
+  const span = timeScale === 1 ? D.dmax : hmax, gap = timeScale === 1 ? GAP : Math.max(3, hmax / 8);
+  const n = Math.ceil(span / gap) + 1, now = state.t * (timeScale === 1 ? 1 : 1 / 260);
+  L.push(new DropsLayer({
+    id: `${id}-drops`, data, getPath, getTimestamps: d => d.t, getColor: [235, 246, 252, 190],
+    getWidth: d => width(d.o) + 0.8, widthUnits: 'pixels', capRounded: true, jointRounded: true,
+    trailLength: timeScale === 1 ? TRAIL : 0.85, fadeTrail: true, currentTime: now % (n * gap), period: gap,
+    parameters: ADD, updateTriggers: ut}));
+  return L;
+}
+function hexFill(i) {
+  if (state.cell === i) return [255, 255, 255, 255];
+  const c = valueColor(state.ind, i);
+  return [c[0], c[1], c[2], Math.round(255 * state.hexop * (mask()[i] ? 1 : 0.12))];   // filtered out: dimmed, not removed
+}
+let dk = null, GLDEAD = false;
+function draw() { if (dk && !GLDEAD) dk.setProps({layers: layers()}); }
+function layers() {
+  const e = ex(), L = [], U = under();
+  USED = new Set();
+  if (state.mode === 'terrain' || U) {
+    const TMAT = {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]};
+    if (TL && state.ground === 'photo') {
+      TCH.forEach((c, i) => L.push(keep('terrain-' + i, [e, c.lod], () => new SimpleMeshLayer({
+        id: 'terrain-' + i, data: TERRAIN, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+        getColor: c.img ? [255, 255, 255] : [62, 76, 62], material: TMAT,
+        textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))));
+      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, mesh: TWALL, getPosition: d => d.p,
+        getScale: [1, 1, e], getColor: [24, 33, 29], material: TMAT, updateTriggers: {getScale: e}})));
+    } else L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
+      id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+      getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
+      textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
+    if (BMESH && state.ovl.bld) L.push(keep('buildings', [BMESH_K, state.ground], () => new SimpleMeshLayer({
+      id: 'buildings', data: TERRAIN, mesh: BMESH, getPosition: d => d.p, getColor: [228, 223, 214],
+      texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
+      material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
+  }
+  if (state.mode === 'terrain') {
+    if (state.ovl.flow) L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
+  } else {
+    const tk = state.trace && state.trace.k;
+    const shape = [U, e, state.dim, state.extrude, state.ind, tk, FV], fill = [state.ind, tk, state.cell, state.hexop, FV];
+    L.push(keep('hexcells', [shape, fill], () => new SolidPolygonLayer({
+      id: U ? 'hexfilm' : 'hex', data: D.hexes, extruded: !U && state.dim === '3d',
+      getPolygon: U ? (d, {index}) => { const z = hexTop(index); return d.poly.map(([x, y]) => [x, y, z]); } : d => d.poly,
+      getElevation: (d, {index}) => hexTop(index), getFillColor: (d, {index}) => hexFill(index),
+      material: {ambient: 0.58, diffuse: 0.55, shininess: 8}, pickable: true, parameters: U ? {depthTest: false} : {},
+      updateTriggers: {getPolygon: shape, getElevation: shape, getFillColor: fill}})));
+    if (state.ovl.flow) L.push(...waterLayers('hexflow', D.links, d => d.p.map(([x, y, z]) => [x, y, U ? (z ?? D.zmin) * e + lift() + 6 :
+      (state.dim === '3d' && state.extrude !== 'value' ? ((z ?? D.zmin) - D.zmin + 0.5) * e : 0) + 3]), 0, D.hmax, U));
+    if (!U) L.push(new PathLayer({id: 'outline', data: D.outline, getPath: d => d.concat([d[0]]).map(([x, y]) => [x, y, 1]),
+      getColor: [236, 235, 231, 40], getWidth: 1, widthUnits: 'pixels'}));
+  }
+  const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
+  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
+    id: 'outlets', data: D.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
+    radiusUnits: 'pixels', filled: true, getFillColor: [12, 13, 14, 220], stroked: true, getLineColor: [159, 205, 230],
+    lineWidthUnits: 'pixels', getLineWidth: 1.5, pickable: true, parameters: {depthTest: false},
+    updateTriggers: {getPosition: [e, state.dim, state.mode]}})));
+  if (state.svc.size && D.services) L.push(keep('services', [e, state.dim, state.mode, U, [...state.svc].sort()], () => new ScatterplotLayer({
+    id: 'services', data: D.services.filter(s => state.svc.has(s[2])), getPosition: d => [d[0], d[1], groundOn() ? zMeshAt(d[0], d[1]) * e + lift() + 6 : 8],
+    getRadius: d => d[2] === 'hospital' ? 6 : 3.5, radiusUnits: 'pixels', getFillColor: d => rgb(SVC[d[2]][1]),
+    stroked: true, getLineColor: [12, 13, 14], lineWidthUnits: 'pixels', getLineWidth: 1.2, pickable: true,
+    parameters: {depthTest: false}, updateTriggers: {getPosition: [e, state.dim, state.mode, U]}})));
+  if (state.trace && !state.trace.miss) L.push(...traceLayers());
+  for (const id of KEPT.keys()) if (!USED.has(id)) KEPT.delete(id);
+  return L;
+}
+function zMeshAt(lon, lat) {        // nearest vertex height of the drawn mesh
+  const {gw, gh} = MGRID, [w0, s0, e0, n0] = MGRID.b;
+  const c = Math.round((lon - w0) / (e0 - w0) * (gw - 1)), r = Math.round((n0 - lat) / (n0 - s0) * (gh - 1));
+  return MGRID.g[Math.min(gh - 1, Math.max(0, r)) * gw + Math.min(gw - 1, Math.max(0, c))];
+}
+
+// ---- buildings: 3D BAG footprints extruded to height_m (real height) on the exaggerated ground --------------------
+let BMESH = null, BMESH_K = 0, BLD = null;
+async function loadBuildings() {
+  if (!D.bld) return;
+  if (DEV.has('failbld')) throw new Error('forced by #failbld');
+  const bin = Uint8Array.from(atob(D.bld.gz), c => c.charCodeAt(0));
+  const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const u8 = new Uint8Array(buf), n = new DataView(buf).getUint32(0, true); let o = 4;
+  const u16 = (off, len) => new Uint16Array(buf.slice(off, off + len * 2));
+  const nExt = u8.subarray(o, o + n); o += n;
+  const nV = u8.subarray(o, o + n); o += n;
+  const nTri = u16(o, n); o += 2 * n;
+  const hdm = u16(o, n); o += 2 * n;
+  let totV = 0, totT = 0, wallV = 0;
+  for (let i = 0; i < n; i++) { totV += nV[i]; totT += nTri[i]; wallV += nExt[i] * 4; }
+  const Q = u16(o, totV * 2); o += totV * 4;
+  const T = u8.subarray(o, o + totT * 3); o += totT * 3;
+  const RGB = D.bld.rgb ? u8.subarray(o, o + n * 3) : null;
+  const AW = 1024, AH = Math.ceil(2 * n / AW);
+  const NV = totV + wallV, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3);
+  const uv = new Float32Array(NV * 2);
+  const ground = new Float32Array(NV), rel = new Float32Array(NV), idx = new Uint32Array(totT * 3 + wallV / 4 * 6);
+  const X = q => (W + q / 65535 * (E - W) - LON0) * MX, Y = q => (N - q / 65535 * (N - S) - LAT0) * MY;
+  const lonQ = q => W + q / 65535 * (E - W), latQ = q => N - q / 65535 * (N - S);
+  let v = 0, k = 0, qv = 0, qt = 0;
+  for (let b = 0; b < n; b++) {
+    const nv = nV[b], ne = nExt[b], h = hdm[b] / 10;
+    let g = Infinity;
+    for (let j = 0; j < ne; j++) g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
+    const roof0 = v;
+    const ru = ((2 * b) % AW + 0.5) / AW, rv = (Math.floor(2 * b / AW) + 0.5) / AH;
+    const wu = ((2 * b + 1) % AW + 0.5) / AW, wv = (Math.floor((2 * b + 1) / AW) + 0.5) / AH;
+    for (let j = 0; j < nv; j++) {                  // roof
+      pos[v * 3] = X(Q[(qv + j) * 2]); pos[v * 3 + 1] = Y(Q[(qv + j) * 2 + 1]); nor[v * 3 + 2] = 1;
+      uv[v * 2] = ru; uv[v * 2 + 1] = rv;
+      ground[v] = g; rel[v] = h; v++;
+    }
+    for (let t = 0; t < nTri[b] * 3; t += 3) {      // CDT triangles, wound for an upward normal
+      const a = roof0 + T[qt + t], c = roof0 + T[qt + t + 1], d = roof0 + T[qt + t + 2];
+      const cross = (pos[c * 3] - pos[a * 3]) * (pos[d * 3 + 1] - pos[a * 3 + 1]) - (pos[c * 3 + 1] - pos[a * 3 + 1]) * (pos[d * 3] - pos[a * 3]);
+      if (cross >= 0) idx.set([a, c, d], k); else idx.set([a, d, c], k); k += 3;
+    }
+    for (let j = 0; j < ne; j++) {                  // walls: one quad per exterior edge, flat normals
+      const p = roof0 + j, q = roof0 + (j + 1) % ne;
+      const x0 = pos[p * 3], y0 = pos[p * 3 + 1], x1 = pos[q * 3], y1 = pos[q * 3 + 1];
+      let nx = y1 - y0, ny = -(x1 - x0); const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l;
+      const w0 = v;
+      for (const [x, y, r] of [[x0, y0, -3], [x1, y1, -3], [x1, y1, h], [x0, y0, h]]) {
+        pos[v * 3] = x; pos[v * 3 + 1] = y; nor[v * 3] = nx; nor[v * 3 + 1] = ny; ground[v] = g; rel[v] = r;
+        uv[v * 2] = wu; uv[v * 2 + 1] = wv; v++;
+      }
+      idx.set([w0, w0 + 1, w0 + 2, w0, w0 + 2, w0 + 3], k); k += 6;
+    }
+    qv += nv; qt += nTri[b] * 3;
+  }
+  let tex = null;
+  if (RGB) {                                        // roof: the photo colour, lifted a little; walls: paler and greyer
+    const cv = document.createElement('canvas'); cv.width = AW; cv.height = AH;
+    const im = new ImageData(AW, AH), px = im.data;
+    for (let b = 0; b < n; b++) for (let c = 0; c < 3; c++) {
+      const r = RGB[b * 3 + c];
+      px[b * 8 + c] = Math.min(255, r * 1.12 + 14); px[b * 8 + 4 + c] = Math.min(255, (r * 0.42 + [196, 189, 178][c] * 0.58));
+      px[b * 8 + 3] = px[b * 8 + 7] = 255;
+    }
+    cv.getContext('2d').putImageData(im, 0, 0); tex = cv;
+  }
+  BLD = {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n};
+  placeBuildings();
+}
+function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
+  if (!BLD) return;
+  const e = ex(), {pos, ground, rel} = BLD, deep = 1 + 0.12 * e;   // wall feet go deeper with the relief
+  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
+  BMESH = {attributes: {POSITION: {value: pos.slice(0, BLD.nv * 3), size: 3}, NORMAL: {value: BLD.nor.subarray(0, BLD.nv * 3), size: 3},
+                        TEXCOORD_0: {value: BLD.uv.subarray(0, BLD.nv * 2), size: 2}},
+           indices: {value: BLD.idx, size: 1}};
+  BMESH_K++;
+  draw();
+}
+
+// ---- ground photo on demand: every chunk loads the texture size its place on screen needs --------------------------
+const LODS = {active: 0, last: 0};
+function updateLOD() {
+  if (!TL || state.ground !== 'photo' || !groundOn()) return;
+  const cv = dk.getCanvas(); if (!cv) return;
+  const w = cv.clientWidth, h = cv.clientHeight, e = ex();
+  const vp = new WebMercatorViewport({...VS, width: w, height: h});
+  for (const c of TCH) {
+    const [x0, y0, x1, y1] = c.box, z = c.zmid * e;
+    const near = [Math.min(x1, Math.max(x0, VS.longitude)), Math.min(y1, Math.max(y0, VS.latitude))];
+    let ppm = 0;                                    // screen pixels per ground metre, at the chunk's sharpest visible point
+    for (const [x, y] of [near, [(x0 + x1) / 2, (y0 + y1) / 2], [x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+      const a = vp.project([x, y, z]);
+      if (!(a[2] > 0 && a[2] < 1) || a[0] < -0.3 * w || a[0] > 1.3 * w || a[1] < -0.3 * h || a[1] > 1.3 * h) continue;
+      const b = vp.project([x + 60 / MX, y, z]), d = vp.project([x, y + 60 / MY, z]);
+      ppm = Math.max(ppm, Math.hypot(b[0] - a[0], b[1] - a[1]) / 60, Math.hypot(d[0] - a[0], d[1] - a[1]) / 60);
+    }
+    const need = ppm * DPR * 0.85 * (x1 - x0) * MX; // texels wanted across the chunk
+    let want = 0;
+    while (want < TL.lods.length - 1 && TL.lods[want] < need) want++;
+    c.want = want; c.pri = ppm;
+  }
+  pumpLOD();
+}
+function pumpLOD() {
+  const todo = TCH.filter(c => !c.busy && (c.lod < 0 || c.want > c.lod || c.want < c.lod - 1))
+    .sort((a, b) => (a.lod < 0 ? -1 : 0) - (b.lod < 0 ? -1 : 0) || b.pri - a.pri);
+  while (LODS.active < 4 && todo.length) { const c = todo.shift(); loadLOD(c, c.lod < 0 ? 0 : c.want); }
+}
+async function loadLOD(c, l) {
+  c.busy = true; LODS.active++;
+  try {
+    const r = await fetch(`${TL.dir}/${TL.lods[l]}/${c.cx}_${c.cy}.jpg`);
+    if (!r.ok) throw new Error(r.status);
+    const bm = await createImageBitmap(await r.blob()), old = c.img;
+    c.img = bm; c.lod = l;
+    draw();
+    if (old && old.close) setTimeout(() => old.close(), 3000);   // deck has uploaded the new one by then
+  } catch (err) { console.error('ground photo', c.cx, c.cy, err); c.lod = Math.max(c.lod, 0); }
+  c.busy = false; LODS.active--;
+  pumpLOD();
+}
+window.__lod = () => TCH && TL.lods.map((s, i) => TCH.filter(c => c.lod === i).length);
+let lodT = 0;                                      // the photo sizes follow the camera, a little after it moves
+function lodSoon() { if (TL && !lodT) lodT = setTimeout(() => { lodT = 0; updateLOD(); }, 180); }
+
+// ---- drop water + inspect --------------------------------------------------------------------------------------------
+const SNAP = 600;
+const VX = []; D.paths.forEach((p, i) => p.p.forEach((_, j) => VX.push(i, j)));
+const BY_ID = new Map(D.paths.map((p, i) => [p.id, i]));
+const metres = pts => { const t = [0]; for (let k = 1; k < pts.length; k++)
+  t.push(t[k - 1] + Math.hypot((pts[k][0] - pts[k - 1][0]) * MX, (pts[k][1] - pts[k - 1][1]) * MY)); return t; };
+let traceN = 0;
+function nearest(lon, lat, pts, stride, get) {
+  let best = -1, bd = Infinity;
+  for (let k = 0; k < pts.length; k += stride) {
+    const v = get(k), dx = (v[0] - lon) * MX, dy = (v[1] - lat) * MY, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = k; }
+  }
+  return [best, Math.sqrt(bd)];
+}
+function traceFrom(lon, lat) {
+  const [k, d] = nearest(lon, lat, VX, 2, k => D.paths[VX[k]].p[VX[k + 1]]);
+  if (k < 0 || d > SNAP) return {miss: true, d, k: ++traceN};
+  const n = {i: VX[k], j: VX[k + 1]}, pts = [], cells = [], seen = new Set();
+  let i = n.i, first = true, len = 0, z0 = null, z1 = null, reaches = 0;
+  for (let guard = 0; i !== undefined && guard < 5000; guard++) {
+    const p = D.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;
+    if (first) z0 = p.z0 + (p.z1 - p.z0) * frac;
+    len += p.len * (1 - frac); z1 = p.z1; reaches++;
+    pts.push(...p.p.slice(first ? n.j : 0));
+    for (const c of p.h.slice(Math.floor(frac * p.h.length))) if (!seen.has(c)) { seen.add(c); cells.push(c); }
+    first = false;
+    if (p.ds < 0) break;
+    i = BY_ID.get(p.ds);
+  }
+  const hpts = cells.map(c => [...HEXC[c], D.hexes[c].z]);
+  return {k: ++traceN, pts, ts: metres(pts), hpts, hts: metres(hpts), cells, hit: new Set(cells), len, z0, z1, reaches,
+          open: i === undefined, snap: d};
+}
+function inspect(lon, lat, o = {}) {              // o.cell: a known cell; o.follow false: no follow flight; o.moved: the caller moves the camera
+  const [c, dc] = nearest(lon, lat, HEXC, 1, k => HEXC[k]);
+  state.cell = o.cell != null ? o.cell : c >= 0 && dc < 320 ? c : null;
+  state.trace = traceFrom(lon, lat);
+  state.at = [lon, lat];
+  renderInspector();
+  document.body.classList.add('inspecting'); document.body.classList.remove('sheet');
+  if (NARROW) setAnalytics(false);               // phone: one sheet at a time
+  draw();
+  if (o.follow === false) stopFly(); else startFly();
+  const vp = NARROW && !o.moved && dk.getViewports()[0];
+  if (vp) {                                      // phone: the sheet covers the lower half, bring the point up
+    const [sx, sy] = vp.project([lon, lat, 0]), ty = window.innerHeight * 0.26;
+    const c = vp.unproject([vp.width / 2 + (sx - vp.width / 2), vp.height / 2 + (sy - ty)]);
+    if (c) { VS = {...VS, longitude: c[0], latitude: c[1], transitionDuration: 600,
+                   transitionInterpolator: new LinearInterpolator(['longitude', 'latitude'])}; dk.setProps({viewState: VS}); }
+  }
+  renderLegend(); loopGate(); writeHash();
+}
+window.__drop = inspect;
+// Select a cell by index (top-10 row, search hit, shared link): opens its inspector and, unless told not to, flies there.
+function selectCell(i, o = {}) {
+  const [lon, lat] = HEXC[i], go = o.fly !== false;
+  inspect(lon, lat, {cell: i, follow: false, moved: true});
+  if (!go) return;
+  const zoom = Math.max(VS.zoom, 13.2), mpp = 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * Math.pow(2, zoom));
+  flyTo({longitude: lon, latitude: lat - (NARROW ? window.innerHeight * 0.2 * mpp / MY : 0), zoom}, 1100);
+}
+window.__select = selectCell;
+
+// ---- follow the water: the camera flies the traced path from the click to its outlet ----------------------------------
+const FLY = {on: !LOWQ && !matchMedia('(prefers-reduced-motion: reduce)').matches, a: null};
+const lerp = (a, b, t) => a + (b - a) * t, ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+const angLerp = (a, b, t) => a + ((((b - a) % 360) + 540) % 360 - 180) * t;
+const ramp = (u, r = 0.16) => u < r ? u * u / (2 * r * (1 - r)) : u > 1 - r ? 1 - (1 - u) * (1 - u) / (2 * r * (1 - r)) : (u - r / 2) / (1 - r);
+function alongPath(T, s) {
+  const ts = T.ts, n = ts.length; s = Math.max(0, Math.min(s, ts[n - 1]));
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m] <= s) lo = m; else hi = m; }
+  const f = (s - ts[lo]) / Math.max(ts[hi] - ts[lo], 1e-6), a = T.pts[lo], b = T.pts[hi];
+  return [lerp(a[0], b[0], f), lerp(a[1], b[1], f)];
+}
+function smoothAt(T, s, w) {                       // the stream wiggles, the camera should not
+  let x = 0, y = 0;
+  for (let i = -3; i <= 3; i++) { const p = alongPath(T, s + i * w / 6); x += p[0]; y += p[1]; }
+  return [x / 7, y / 7];
+}
+function startFly() {
+  const T = state.trace;
+  FLY.a = null;
+  if (!FLY.on || NARROW || !T || T.miss || state.mode !== 'terrain' || state.dim !== '3d') return;
+  const L = T.ts[T.ts.length - 1];
+  if (!(L > 300)) return;
+  const p0 = alongPath(T, 0), p1 = smoothAt(T, Math.min(L, 900), 500);
+  FLY.a = {T, L, t0: performance.now(), from: {...VS}, s: 0, last: performance.now(),
+           dur: Math.max(9, Math.min(46, 7 + L / 1000 * 1.9)) * 1000, intro: 1900, outro: 3200,
+           zoom: L < 2500 ? 14.5 : 14.0, brg: Math.atan2((p1[0] - p0[0]) * MX, (p1[1] - p0[1]) * MY) * 180 / Math.PI};
+  document.body.classList.add('flying'); loopGate();
+}
+function stopFly() { if (FLY.a) { FLY.a = null; document.body.classList.remove('flying'); loopGate(); } }
+function flyStep(now) {
+  const a = FLY.a; if (!a) return;
+  if (state.trace !== a.T || state.mode !== 'terrain' || state.dim !== '3d') return stopFly();
+  const t = now - a.t0, dt = Math.min(100, now - a.last); a.last = now;
+  const u = Math.max(0, Math.min(1, (t - a.intro * 0.55) / a.dur)), tOut = t - a.intro * 0.55 - a.dur;
+  a.s = ramp(u) * a.L;
+  const w = Math.min(700, a.L / 3), c = smoothAt(a.T, a.s + Math.min(160, a.L * 0.05), w);
+  const b0 = smoothAt(a.T, a.s - 200, w), b1 = smoothAt(a.T, a.s + Math.min(1100, a.L * 0.4), w);
+  const dx = (b1[0] - b0[0]) * MX, dy = (b1[1] - b0[1]) * MY;
+  if (Math.hypot(dx, dy) > 80) a.brg = angLerp(a.brg, Math.atan2(dx, dy) * 180 / Math.PI, 1 - Math.exp(-dt / 900));
+  let pose = {longitude: c[0], latitude: c[1], zoom: a.zoom, pitch: 66, bearing: a.brg};
+  if (tOut > 0) {                                   // at the outlet: pull back and turn a little
+    const k = ease(Math.min(1, tOut / a.outro));
+    pose = {...pose, zoom: lerp(a.zoom, 12.7, k), pitch: lerp(66, 54, k), bearing: a.brg + 32 * k};
+  }
+  const k = ease(Math.min(1, t / a.intro)), f = a.from;
+  VS = {...VS, transitionDuration: 0, longitude: lerp(f.longitude, pose.longitude, k), latitude: lerp(f.latitude, pose.latitude, k),
+        zoom: lerp(f.zoom, pose.zoom, k), pitch: lerp(f.pitch, pose.pitch, k), bearing: angLerp(f.bearing, pose.bearing, k)};
+  dk.setProps({viewState: VS});
+  furniture();
+  if (tOut > a.outro) stopFly();
+}
+window.__fly = FLY;
+function closeInspector() {
+  stopFly(); state.trace = null; state.cell = null; document.body.classList.remove('inspecting');
+  renderInspector(); renderLegend(); draw(); loopGate(); writeHash();
+}
+
+function renderInspector() {
+  const T = state.trace, c = state.cell, h = c == null ? null : D.hexes[c];
+  window.__dropInfo = T && {miss: !!T.miss, km: T.len && +(T.len / 1000).toFixed(2), cells: T.cells && T.cells.length,
+                           reaches: T.reaches, cell: h && h.id};
+  if (!T) return;
+  $('ih').textContent = h ? (h.rc && h.rc !== 'unknown' ? `${h.rc[0].toUpperCase() + h.rc.slice(1)} risk cell` : 'Cell') : 'Outside the cells';
+  $('iid').textContent = h ? `${h.id} · ${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E` : `${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E`;
+  let html = '';
+  // where the water goes
+  if (T.miss) {
+    html += `<div class="blk"><h4>WATER FROM HERE</h4><div class="fine" style="margin:0">No modelled stream within ${SNAP} m of this point (nearest ${fmt(T.d / 1000, 1)} km).</div></div>`;
+  } else {
+    const H = T.cells.map(i => D.hexes[i]);
+    let pop = 0, sup = 0, nb = 0; const cls = {};
+    H.forEach(x => { if (x.pop == null) sup++; else pop += x.pop; nb += x.nb || 0; const k = x.rc || 'unknown'; cls[k] = (cls[k] || 0) + 1; });
+    const fall = T.z0 - T.z1;
+    html += `<div class="blk"><h4>WATER FROM HERE</h4><div class="kv">` +
+      `<div><b class="num">${fmt(T.len / 1000, 1)}</b><span>km to the ${T.open ? 'tile edge' : 'outlet'}</span></div>` +
+      `<div><b class="num">${fmt(Math.abs(fall), 1)}</b><span>m ${fall >= 0 ? 'fall' : 'rise'}</span></div>` +
+      `<div><b class="num">${T.reaches}</b><span>reaches</span></div>` +
+      (M4 ? `<div><b class="num">${fmt(H.length)}</b><span>cells crossed</span></div>` +
+            `<div><b class="num">${fmt(pop)}</b><span>residents${sup ? ` (+${sup} suppr.)` : ''}</span></div>` +
+            `<div><b class="num">${fmt(nb)}</b><span>buildings</span></div>` : '') + `</div>` +
+      (M4 ? `<div class="cls">${CLASSES.filter(k => cls[k]).map(k => `<i style="flex:${cls[k]};background:${RC[k]}"></i>`).join('')}</div>` +
+            `<div class="fine" style="margin-top:2px">${CLASSES.filter(k => cls[k]).map(k => `${k} ${cls[k]}`).join(' · ')}</div>` : '') +
+      `<div class="fine">Snapped to the nearest reach (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
+  }
+  // the cell's profile
+  if (h) {
+    html += `<div class="blk"><h4>THIS CELL</h4><div class="kv">` +
+      `<div><b class="num">${fmt(h.z, 1)}</b><span>m NAP mean</span></div>` +
+      `<div><b class="num">${h.s == null ? '–' : fmt(h.s, 2)}</b><span>livability</span></div>` +
+      `<div><b class="num">${h.pop == null ? 'suppr.' : fmt(h.pop)}</b><span>residents</span></div></div>` +
+      (M4 && h.rc ? `<div class="badge"><i style="background:${RC[h.rc]}"></i>${h.rc} risk · flood screening ${h.fd == null ? '–' : fmt(h.fd, 2)}</div>` +
+                    `<div class="fine">Flood: ${FLOOD_NOTE}.</div>` : '') + `</div>`;
+    const groups = D.m4domains ? Object.entries(D.m4domains) : [];
+    const shown = new Set();
+    for (const [d, ids] of groups) {
+      const ks = ids.filter(k => IND[k]); if (!ks.length) continue;
+      html += `<div class="blk"><h4>${(DOMAIN_NAMES[d] || d).toUpperCase()}</h4>` + ks.map(k => { shown.add(k); return indRow(k, c); }).join('') +
+        (d === 'flood' ? `<div class="fine">${FLOOD_NOTE[0].toUpperCase() + FLOOD_NOTE.slice(1)}.</div>` : '') + `</div>`;
+    }
+    const rest = Object.keys(IND).filter(k => !shown.has(k) && !k.endsWith('_score'));
+    if (rest.length) html += `<div class="blk"><h4>CONTEXT</h4>` + rest.map(k => indRow(k, c)).join('') + `</div>`;
+    html += `<div class="blk"><div class="fine" style="margin:0">Bars show the cell's position within this tile (2nd–98th percentile); the colour follows each indicator's M4 rule. Missing values stay missing, never 0.</div></div>`;
+  }
+  $('ib').innerHTML = html;
+}
+function indRow(k, i) {
+  const e = IND[k], v = e.vals[i], t = value01(k, i), col = hex(valueColor(k, i));
+  const comp = e.comp && e.comp[i], miss = e.miss && e.miss[i];
+  const pol = e.polarity === 'higher_is_worse' ? 'higher is worse' : e.polarity === 'higher_is_better' ? 'higher is better' : 'context';
+  return `<div class="row"><span class="n">${e.label}</span><span class="v num">${fmtv(k, v)} <small>${e.unit === '0..1' ? '' : unitTxt(k)}</small></span>` +
+    `<span class="b"><i style="width:${v == null ? 0 : Math.max(3, t * 100)}%;background:${col}"></i></span>` +
+    (v == null ? `<span class="m">missing: ${miss || 'no value'}</span>` :
+      comp != null && comp < 0.95 ? `<span class="m">${pol} · ${fmt(comp * 100, 0)} % coverage</span>` : '') + `</div>`;
+}
+
+function traceLayers() {
+  const T = state.trace, e = ex(), hexm = state.mode === 'hex' && !under();   // over the film the real stream is drawn
+  const ut = {getPath: [e, state.dim, state.mode, state.extrude, state.ind, T.k, under(), FV]};
+  if (T.pk !== JSON.stringify(ut)) {               // the lifted path, rebuilt only when it would change
+    T.pk = JSON.stringify(ut);
+    T.path = hexm ? T.hpts.map(([x, y], j) => [x, y, hexTop(T.cells[j]) + 10]) : pathZ(T.pts).map(([x, y, z]) => [x, y, z + 3]);
+    T.data = [T];
+  }
+  const path = T.path, data = T.data;
+  const ts = hexm ? T.hts : T.ts, tl = ts[ts.length - 1] || 1, trail = Math.max(500, tl * 0.15);
+  return [
+    keep('trace-halo', ut, () => new PathLayer({id: 'trace-halo', data, getPath: () => path, getColor: [210, 176, 122, 60], getWidth: 12,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})),
+    keep('trace-core', ut, () => new PathLayer({id: 'trace-core', data, getPath: () => path, getColor: [232, 204, 156, 245], getWidth: 3,
+      widthUnits: 'pixels', capRounded: true, jointRounded: true, updateTriggers: ut})),
+    (state.ovl.flow || FLY.a) && new TripsLayer({id: 'trace-drop', data, getPath: () => path, getTimestamps: () => ts, getColor: [255, 250, 240],
+      getWidth: 7, widthUnits: 'pixels', capRounded: true, jointRounded: true, trailLength: trail, fadeTrail: true,
+      currentTime: FLY.a && !hexm ? FLY.a.s : (state.t * 1.6) % (tl + trail), parameters: ADD, updateTriggers: ut}),
+    keep('trace-ends', ut, () => new ScatterplotLayer({id: 'trace-ends',
+      data: [{p: path[0], c: [210, 176, 122]}, {p: path[path.length - 1], c: [159, 205, 230]}],
+      getPosition: d => d.p, getFillColor: d => d.c, getRadius: 5.5,
+      radiusUnits: 'pixels', stroked: true, getLineColor: [12, 13, 14], lineWidthUnits: 'pixels', getLineWidth: 2,
+      parameters: {depthTest: false}, updateTriggers: {getPosition: ut.getPath}})),
+  ].filter(Boolean);
+}
+
+// ---- shared filter: the legend and the analytics drawer both write here; the map and every count read it ----------
+const filterState = {riskClasses: new Set(), rangeMin: null, rangeMax: null, searchId: ''};
+let FV = 0, MASK = null, MASKV = -1, MASKN = 0;
+// the range filter works on the active indicator; the risk class is not a number, so there it uses the score behind it
+const numKey = () => state.ind === 'risk_class' ? (IND.livability_score ? 'livability_score' : 'elevation') : state.ind;
+const filterOn = () => !!(filterState.riskClasses.size || filterState.rangeMin != null || filterState.rangeMax != null || filterState.searchId);
+function passes(i) {
+  const f = filterState;
+  if (f.riskClasses.size && !f.riskClasses.has(rcOf(i))) return false;
+  if (f.rangeMin != null || f.rangeMax != null) {
+    const v = numVal(numKey(), i);
+    if (v == null || (f.rangeMin != null && v < f.rangeMin) || (f.rangeMax != null && v > f.rangeMax)) return false;   // no value is not 0
+  }
+  return !f.searchId || D.hexes[i].id.startsWith(f.searchId);
+}
+function mask() {                                  // 1 per cell that passes; rebuilt only when the filter changed
+  if (MASKV !== FV) {
+    const n = D.hexes.length; MASK = new Uint8Array(n); MASKN = 0;
+    for (let i = 0; i < n; i++) if (passes(i)) { MASK[i] = 1; MASKN++; }
+    MASKV = FV;
+  }
+  return MASK;
+}
+function setFilter(patch) { Object.assign(filterState, patch); FV++; renderLegend(); renderAnalytics(); draw(); }
+function clearFilter() { filterState.riskClasses.clear(); $('asearch').value = ''; setFilter({rangeMin: null, rangeMax: null, searchId: ''}); renderHits(); }
+function setInd(k) {                               // a range belongs to one indicator: it does not carry over to the next
+  const was = numKey(); state.ind = k;
+  if (numKey() !== was) { filterState.rangeMin = null; filterState.rangeMax = null; }
+  FV++;
+}
+const numFmt = (k, v, more = 0) => v == null ? '–' : k === 'elevation' ? fmt(v, 1 + more) + ' m' :
+  (IND[k].unit === '0..1' ? fmt(v * 100, more) + ' %' : fmt(v, digits(k) + more)) + (IND[k].unit.startsWith('0..1') || !unitTxt(k) ? '' : ' ' + unitTxt(k));
+function filterText() {
+  const f = filterState, p = [];
+  if (f.riskClasses.size) p.push(CLASSES.filter(c => f.riskClasses.has(c)).join(' + '));
+  if (f.rangeMin != null || f.rangeMax != null) { const k = numKey(), sc = numScale(k);
+    p.push(`${labelOf(k)} ${numFmt(k, f.rangeMin ?? sc.vmin)} to ${numFmt(k, f.rangeMax ?? sc.vmax)}`); }
+  if (f.searchId) p.push(`id ${f.searchId}…`);
+  return p.join(' · ');
+}
+window.__filter = filterState;
+
+// ---- render loop state (declared before the deck exists: a failed start already calls loopGate) ---------------------
+let RAF = 0, RUNNING = false, last = performance.now(), DRAWN = 0;
+const HUD = DEV.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), {className: 'card'}) : null;
+if (HUD) Object.assign(HUD.style, {position: 'fixed', left: '50%', bottom: '14px', transform: 'translateX(-50%)', padding: '6px 12px',
+                                   font: '12px ui-monospace, Menlo, monospace', zIndex: 9, pointerEvents: 'none'});
+const A = {open: false, sc: {}};
+const ID2I = new Map(D.hexes.map((h, i) => [h.id, i]));
+let hashT = 0, HASHLIVE = false, lastHash = location.hash, toastT = 0;
+function toast(msg, kind, ms = 2600) {
+  const t = $('toast'); t.textContent = msg; t.className = 'card show' + (kind ? ' ' + kind : '');
+  clearTimeout(toastT); if (ms) toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+// ---- legend ---------------------------------------------------------------------------------------------------------
+const FLOOD_NOTE = 'pluvial screening proxy (not hydrodynamic)';
+const isFlood = k => k === 'flood_domain_score' || domainOf(k) === 'flood';
+function missReasons(k) {                          // the most common missing_reason values of an indicator
+  const m = IND[k] && IND[k].miss; if (!m) return '';
+  const c = {}; m.forEach(r => { if (r) c[r] = (c[r] || 0) + 1; });
+  return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r]) => r).join(' / ');
+}
+function unknownWhy() {                            // what the unknown cells have in common, read from their missing_reason fields
+  const c = {}; let n = 0;
+  D.hexes.forEach((h, i) => { if (rcOf(i) !== 'unknown') return; n++; const seen = new Set();
+    for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); c[r] = (c[r] || 0) + 1; } } });
+  const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
+  return {n, text: top.length ? ` Seen in these cells: ${top.join(', ')}.` : ''};
+}
+const UNK = M4 ? unknownWhy() : {n: 0, text: ''};
+function renderLegend() {
+  const k = state.mode === 'terrain' ? (state.ground === 'photo' ? 'photo' : 'elevation') : state.ind;
+  let body = '';
+  if (k === 'photo') {
+    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? 'down to 0.75 m pixels as you zoom in' : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
+  } else if (k === 'elevation') {
+    body = `<div class="ramp" style="background:linear-gradient(90deg,${pal.map(([s, c]) => `rgb(${c}) ${Math.round(Math.pow(s, 1 / 0.55) * 100)}%`).join(',')})"></div>` +
+      `<div class="ticks tab"><span>${fmt(D.zmin, 0)}</span><span>${fmt((D.zmin + D.zmax) / 2, 0)}</span><span>${fmt(D.zmax, 0)}+</span></div>`;
+  } else if (k === 'risk_class') {
+    const n = {}; D.hexes.forEach((h, i) => { const c = rcOf(i); n[c] = (n[c] || 0) + 1; });
+    const tot = CLASSES.reduce((a, c) => a + (n[c] || 0), 0), fs = filterState.riskClasses;
+    body = `<div class="cats${fs.size ? ' filtering' : ''}">${CLASSES.map(c => `<button class="cat${fs.has(c) ? ' on' : ''}" data-rc="${c}" aria-pressed="${fs.has(c)}" title="Show only ${c} cells; click again to release">` +
+      `<i style="background:${RC[c]}"></i>${c}<span class="num" style="margin-left:auto;color:var(--dim)">${fmt(n[c] || 0)}</span></button>`).join('')}` +
+      `<div class="cat" style="color:var(--dim)">all cells<span class="num" style="margin-left:auto">${fmt(tot)}</span></div></div>` +
+      `<div class="note">From livability score: low ≥ ${M4.thresholds.low}, moderate ≥ ${M4.thresholds.moderate}, elevated ≥ ${M4.thresholds.elevated}. Click a class to filter.</div>` +
+      (n.unknown ? `<div class="gov">unknown (${fmt(n.unknown)}) = no class from M4.${UNK.text} Never treated as 0 or as low risk.</div>` : '');
+  } else {
+    const s = scaleOf(k), back = v => s.log ? Math.pow(10, v) : v;
+    const tick = v => IND[k].unit === '0..1' ? fmt(back(v) * 100, 0) + '%' : fmt(back(v), digits(k));
+    const nn = IND[k].vals.filter(v => v == null).length, why = missReasons(k);
+    body = `<div class="ramp" style="background:linear-gradient(90deg,${s.ramp.join(',')})"></div>` +
+      `<div class="ticks tab"><span>${tick(s.lo)}</span><span>${tick((s.lo + s.hi) / 2)}${s.log ? ' (log)' : ''}</span><span>${tick(s.hi)}</span></div>` +
+      (nn ? `<div class="cats" style="grid-template-columns:1fr"><div class="cat"><i style="background:${NODATA}"></i>${s.hatched ? 'suppressed / no value' : 'no value'} · ${fmt(nn)} cells</div></div>` +
+            `<div class="gov">No value = unmeasured${why ? ` or missing_reason such as ${why}` : ''}; never treated as 0.</div>` : '') +
+      `<div class="note">${IND[k].polarity === 'higher_is_worse' ? 'Higher is worse.' : IND[k].polarity === 'higher_is_better' ? 'Higher is better.' : 'Context, not scored.'} Range: 2nd–98th percentile of this tile.${s.swapped ? ' Preview ramp; the M4 rule asks for grey.' : ''}</div>` +
+      (isFlood(k) ? `<div class="gov">Flood: ${FLOOD_NOTE}.</div>` : '');
+  }
+  const u = unitTxt(k);
+  const fbar = filterOn() ? `<div class="fbar"><span class="pill">${fmt((mask(), MASKN))} of ${fmt(D.hexes.length)} cells</span>` +
+    `<span class="gov" style="margin:0">${filterText()}${state.mode === 'terrain' ? ' (shown on H3 cells)' : ''}</span><button class="lnk" data-clear="1">Clear filter</button></div>` : '';
+  $('legend').innerHTML = `<div><span class="t">${labelOf(k)}</span>${u ? `<span class="u">${u}</span>` : ''}</div>${body}${fbar}` +
+    `<div class="foot">${state.ovl.flow ? `<span><i></i>Water flow, width by stream order</span>` : ''}` +
+    `${state.trace && !state.trace.miss ? `<span><i style="background:#d2b07a"></i>Selected path</span>` : ''}</div>`;
+}
+$('legend').addEventListener('click', ev => {      // the legend is rebuilt on every change, so one listener for all of it
+  const b = ev.target.closest('[data-rc]');
+  if (b) { const fs = filterState.riskClasses, c = b.dataset.rc; fs.has(c) ? fs.delete(c) : fs.add(c); setFilter({}); }
+  else if (ev.target.closest('[data-clear]')) clearFilter();
+});
+
+// ---- deck ----------------------------------------------------------------------------------------------------------
+const DPR = Math.min(window.devicePixelRatio || 1, 2);
+if (window.WebGL2RenderingContext) {
+  const _gc = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (...a) {
+    const gl = _gc.apply(this, a); if (gl && gl.getExtension) gl.getExtension('EXT_texture_filter_anisotropic'); return gl;
+  };
+}
+// the opening view of each mode; Reset, the 2D/3D switch and the first frame all use it
+const home = (dim = state.dim) => {
+  const d3 = dim === '3d';
+  return {longitude: LON0 + (d3 && !NARROW ? -0.005 : 0), latitude: LAT0 - (d3 ? (NARROW ? 0.024 : 0.03) : 0),
+          zoom: d3 ? (NARROW ? 9.25 : 10.95) : (NARROW ? 9.15 : 10.5), pitch: d3 ? 55 : 0, bearing: d3 ? (NARROW ? -8 : -20) : 0};
+};
+function applyKv(kv, live) {                       // shareable state from the hash; unknown or invalid values are ignored
+  const okInd = k => k === 'elevation' || (k === 'risk_class' ? !!M4 : !!IND[k]);
+  if (kv.ind && okInd(kv.ind)) { setInd(kv.ind); if (!kv.view) state.mode = 'hex'; }
+  if (kv.view === 'terrain' || kv.view === 'hex') state.mode = kv.view;
+  if (kv.dim === '2d' || kv.dim === '3d') { if (live) setDim(kv.dim); else state.dim = kv.dim; }
+}
+applyKv(HASH.kv, false);
+let VS = {...home(), maxPitch: 80, minZoom: 8, maxZoom: 16};
+const lighting = new LightingEffect({
+  ambient: new AmbientLight({color: [255, 255, 255], intensity: 1.0}),
+  sun: new DirectionalLight({color: [255, 246, 232], intensity: 1.3, direction: [-1, 2, -2.2]})
+});
+const tip = $('tip');
+// Without WebGL the map cannot draw, but the panels still can: a stand-in deck keeps every control working.
+const NODECK = {setProps() {}, redraw() {}, getCanvas: () => null, getViewports: () => [], pickObject: () => null};
+let GLUP = false;
+function glFail(msg, code) {
+  GLDEAD = true; tip.style.display = 'none';
+  $('glmsg').textContent = msg; $('glcode').textContent = code || ''; $('glerr').classList.add('show');
+  try { if (dk && dk.animationLoop) dk.animationLoop.stop(); } catch (e) { /* already stopped */ }
+  loopGate();
+}
+function glProbe() {
+  try {
+    const c = document.createElement('canvas'), gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return false;
+    const x = gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext();   // give the probe's context back
+    return true;
+  } catch (e) { return false; }
+}
+dk = NODECK;
+try {
+  if (!glProbe()) throw new Error('WebGL is not available');
+  dk = new Deck({
+    parent: $('map'), viewState: VS, controller: {touchRotate: true, inertia: true, dragMode: 'pan'},
+    effects: [lighting], useDevicePixels: DPR, glOptions: {antialias: true, preserveDrawingBuffer: DEV.has('pdb')},
+    onWebGLInitialized: () => { GLUP = true; },
+    onAfterRender: () => { DRAWN++; },
+    onError: err => { console.warn('deck', err); if (!GLUP) glFail('This browser could not start WebGL.', String((err && err.message) || err)); },
+    onViewStateChange: ({viewState}) => { stopFly(); VS = viewState; dk.setProps({viewState: VS}); furniture(); },
+    layers: layers(), getTooltip: null,
+    onClick: (info, ev) => {
+      if (ev && (ev.rightButton || (ev.srcEvent && ev.srcEvent.button === 2))) return;   // the right button only turns the view
+      const pk = dk.pickObject({x: info.x, y: info.y, radius: 2, unproject3D: true});   // only clicks on the tile itself
+      if (pk && pk.coordinate) inspect(pk.coordinate[0], pk.coordinate[1]);
+    },
+    onHover: ({object, layer, x, y, index}) => {
+      if (!object || !layer || layer.id.startsWith('terrain') || layer.id === 'buildings') { tip.style.display = 'none'; return; }
+      let h = '';
+      if (layer.id === 'hex' || layer.id === 'hexfilm') {
+        const k = state.ind;
+        h = `<b>${labelOf(k)}</b> ${k === 'elevation' ? fmt(object.z, 1) + ' m' : k === 'risk_class' ? (object.rc || 'unknown') : fmtv(k, IND[k].vals[index]) + ' ' + (IND[k].unit === '0..1' ? '' : unitTxt(k))}`;
+      } else if (layer.id === 'services') h = `<b>${SVC[object[2]][0].replace(/s$/, '')}</b> ${object[3] || ''}`;
+      else if (layer.id === 'outlets') h = `<b>Outlet</b> · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
+      else h = `<b>Reach ${object.id}</b> · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
+      tip.innerHTML = h;
+      const r = dk.getCanvas().getBoundingClientRect();
+      Object.assign(tip.style, {display: 'block', left: Math.min(x + r.left + 12, window.innerWidth - 260) + 'px', top: (y + 12) + 'px'});
+    }
+  });
+} catch (err) {
+  console.warn('deck init', err);
+  dk = NODECK; glFail('This browser could not start WebGL.', String((err && err.message) || err));
+}
+// right button: never the browser menu over the map (it used to open mid-drag and leave the camera stuck to the pointer)
+$('map').addEventListener('contextmenu', ev => ev.preventDefault());
+$('map').addEventListener('webglcontextlost', ev => {
+  ev.preventDefault(); glFail('The graphics context was lost: the GPU was reset or ran out of memory.', 'webglcontextlost');
+}, true);
+$('glreload').addEventListener('click', () => location.reload());
+window.__deck = dk;
+window.__view = v => { VS = {...VS, ...v}; dk.setProps({viewState: VS}); furniture(); };
+function flyTo(v, ms = 900, linear = false) {
+  stopFly();
+  VS = {...VS, ...v, transitionDuration: ms, transitionInterpolator: linear ?
+    new LinearInterpolator(['pitch', 'bearing', 'latitude', 'longitude', 'zoom']) : new deck.FlyToInterpolator()};
+  dk.setProps({viewState: VS}); furniture();
+}
+
+// scale bar + north arrow
+function furniture() {
+  const mpp = 40075016.686 * Math.cos(VS.latitude * Math.PI / 180) / (512 * Math.pow(2, VS.zoom));
+  const nice = [50, 100, 200, 500, 1000, 2000, 5000, 10000].find(m => m / mpp >= 70) || 10000;
+  $('sbar').style.width = Math.round(nice / mpp) + 'px';
+  $('slab').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
+  $('north').style.transform = `rotate(${-VS.bearing}deg)`;
+  lodSoon();
+}
+
+// ---- analytics drawer -----------------------------------------------------------------------------------------------
+const STEPS = 200, BINS = 32;
+function numScale(k) {                             // the slider and histogram axis of an indicator (log where its rule is log)
+  if (A.sc[k]) return A.sc[k];
+  const log = k !== 'elevation' && scaleOf(k).log;
+  const f = log ? (v => Math.log10(Math.max(v, 1))) : (v => v), inv = log ? (t => Math.pow(10, t)) : (t => t);
+  let lo = Infinity, hi = -Infinity, vmin = Infinity, vmax = -Infinity, nul = 0;
+  for (let i = 0; i < D.hexes.length; i++) {
+    const v = numVal(k, i); if (v == null) { nul++; continue; }
+    const t = f(v); if (t < lo) lo = t; if (t > hi) hi = t; if (v < vmin) vmin = v; if (v > vmax) vmax = v;
+  }
+  return (A.sc[k] = {f, inv, lo, hi, vmin, vmax, nul, log});
+}
+// worst first: highest where higher is worse (and for context values), lowest where higher is better and for ground height
+const dirOf = k => k === 'elevation' || IND[k].polarity === 'higher_is_better' ? 'asc' : 'desc';
+const IDPFX = (() => { let p = D.hexes[0].id; for (const h of D.hexes) while (!h.id.startsWith(p)) p = p.slice(0, -1); return p; })();
+$('asearch').placeholder = IDPFX + '…';
+function renderAnalytics() {
+  if (!A.open) return;
+  const k = numKey(), sc = numScale(k), H = D.hexes, n = H.length, f = filterState, M = mask();
+  $('akey').textContent = `${labelOf(k)}${state.ind === 'risk_class' ? ' (the score behind the risk class)' : ''}`;
+  // impact of the cells that pass the filter
+  let pop = 0, sup = 0, nb = 0; const cls = {}, idx = [];
+  for (let i = 0; i < n; i++) if (M[i]) {
+    const h = H[i]; idx.push(i);
+    if (h.pop == null) sup++; else pop += h.pop;
+    nb += h.nb || 0; cls[rcOf(i)] = (cls[rcOf(i)] || 0) + 1;
+  }
+  $('asum').innerHTML = `<div><b class="num">${fmt(idx.length)}</b><span>of ${fmt(n)} cells</span></div>` +
+    `<div><b class="num">${fmt(pop)}</b><span>residents${sup ? ` (+${sup} suppr.)` : ''}</span></div>` +
+    `<div><b class="num">${fmt(nb)}</b><span>buildings</span></div>`;
+  $('acls').innerHTML = CLASSES.filter(c => cls[c]).map(c => `<i style="flex:${cls[c]};background:${RC[c]}" title="${c} ${cls[c]}"></i>`).join('');
+  $('aclst').textContent = M4 ? CLASSES.filter(c => cls[c]).map(c => `${c} ${fmt(cls[c])}`).join(' · ') : '';
+  $('ahint').innerHTML = (filterOn() ? `${filterText()} <button class="lnk" data-clear="1">Clear all filters</button>` : 'No filter: every cell counts.') +
+    (state.mode === 'terrain' ? ' Cells are drawn in the H3 cells view.' : '');
+  // histogram of every cell (grey) with the passing share of each bar in the indicator's colour
+  const all = new Array(BINS).fill(0), sel = new Array(BINS).fill(0), span = (sc.hi - sc.lo) || 1;
+  for (let i = 0; i < n; i++) {
+    const v = numVal(k, i); if (v == null) continue;
+    const b = Math.min(BINS - 1, Math.max(0, Math.floor((sc.f(v) - sc.lo) / span * BINS)));
+    all[b]++; if (M[i]) sel[b]++;
+  }
+  const top = Math.max(1, ...all);
+  $('ahist').innerHTML = all.map((c, b) => `<i style="height:${c ? Math.max(4, c / top * 100) : 0}%" title="${fmt(c)} cells">` +
+    `<b style="height:${c ? sel[b] / c * 100 : 0}%;background:${hex(colorOfValue(k, sc.inv(sc.lo + (b + 0.5) / BINS * span)))}"></b></i>`).join('');
+  const pos = v => Math.round((sc.f(v) - sc.lo) / span * STEPS);
+  const a = f.rangeMin == null ? 0 : pos(f.rangeMin), b = f.rangeMax == null ? STEPS : pos(f.rangeMax);
+  $('rlo').value = a; $('rhi').value = b; $('rlo').style.zIndex = a > STEPS / 2 ? 2 : 0;
+  $('arlab').textContent = `${labelOf(k)}${sc.log ? ', log axis' : ''}`;
+  $('rlov').textContent = numFmt(k, f.rangeMin ?? sc.vmin); $('rhiv').textContent = numFmt(k, f.rangeMax ?? sc.vmax);
+  $('arnote').textContent = sc.nul ? `${fmt(sc.nul)} cells have no value here; a range leaves them out, it never counts them as 0.` : '';
+  $('rreset').disabled = f.rangeMin == null && f.rangeMax == null;
+  $('acsv').textContent = `Export filtered CSV (${fmt(idx.length)})`; $('acsv').disabled = !idx.length;
+  // top 10 of the passing cells; ties: more residents first, then h3_id
+  const sg = dirOf(k) === 'asc' ? 1 : -1;
+  const srt = idx.filter(i => numVal(k, i) != null).sort((x, y) => sg * (numVal(k, x) - numVal(k, y)) ||
+    ((H[y].pop ?? -1) - (H[x].pop ?? -1)) || (H[x].id < H[y].id ? -1 : 1));
+  const t10 = srt.slice(0, 10), v0 = t10.length ? numVal(k, t10[0]) : null, vL = t10.length ? numVal(k, t10[t10.length - 1]) : null;
+  const tieTop = srt.filter(i => numVal(k, i) === v0).length, tieCut = srt.length > 10 && numVal(k, srt[10]) === vL ? srt.filter(i => numVal(k, i) === vL).length : 0;
+  $('atdir').textContent = `${sg > 0 ? 'lowest' : 'highest'} first${k !== 'elevation' && IND[k].polarity !== 'context' ? ' (worst)' : ''}`;
+  $('atie').textContent = !t10.length ? 'No cell with a value passes the filter.' :
+    tieTop > 1 ? `Tie: ${fmt(tieTop)} cells share the top value (${numFmt(k, v0, 1)}). Tied cells are ordered by residents, then h3_id.` :
+    tieCut ? `Tie at rank 10: ${fmt(tieCut)} cells share ${numFmt(k, vL, 1)}; ordered by residents, then h3_id.` : '';
+  $('atop').innerHTML = t10.map((i, r) => {
+    const v = numVal(k, i), tied = (r > 0 && numVal(k, t10[r - 1]) === v) || (r + 1 < srt.length && numVal(k, srt[r + 1]) === v);
+    return `<button class="trow" data-i="${i}" title="Fly to this cell"><span class="rk">${tied ? '=' : ''}${r + 1}</span><span class="hid">${H[i].id}</span>` +
+      `<span class="tv num">${numFmt(k, v, 1)}</span><small>${rcOf(i)} · ${H[i].pop == null ? 'residents suppressed' : fmt(H[i].pop) + ' residents'}</small></button>`;
+  }).join('');
+}
+function renderHits() {
+  const q = filterState.searchId, hit = []; let n = 0;
+  if (q) D.hexes.forEach((h, i) => { if (h.id.startsWith(q)) { n++; if (hit.length < 6) hit.push(i); } });
+  $('ahitn').textContent = !q ? `Type the start of an h3_id; here they all begin ${IDPFX}.` :
+    n ? `${fmt(n)} ${n === 1 ? 'cell matches' : 'cells match'}. Enter jumps to the first.` : 'No cell id starts with that.';
+  $('ahits').innerHTML = hit.map(i => `<button class="trow" data-i="${i}"><span class="rk">→</span><span class="hid">${D.hexes[i].id}</span><span class="tv">${rcOf(i)}</span></button>`).join('');
+}
+function jump(i) { $('asearch').value = ''; setFilter({searchId: ''}); renderHits(); selectCell(i); }
+function onRange(ev) {
+  let a = +$('rlo').value, b = +$('rhi').value;
+  if (a > b) { if (ev.target.id === 'rlo') $('rlo').value = a = b; else $('rhi').value = b = a; }   // the handles do not cross
+  const sc = numScale(numKey()), at = p => sc.inv(sc.lo + p / STEPS * (sc.hi - sc.lo));
+  setFilter({rangeMin: a <= 0 ? null : at(a), rangeMax: b >= STEPS ? null : at(b)});
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function csvText() {                               // the passing cells; a missing value stays an empty field, never 0
+  const k = numKey(), M = mask(), q = v => v == null ? '' : String(v);
+  const rows = [`h3_id,risk_class,pop_total,n_buildings,${k === 'elevation' ? 'elevation_m_nap' : k}`];
+  D.hexes.forEach((h, i) => { if (M[i]) rows.push([h.id, rcOf(i), q(h.pop), q(h.nb), q(numVal(k, i))].join(',')); });
+  return rows.join('\n') + '\n';
+}
+window.__csv = csvText;
+function setAnalytics(on) {
+  if (A.open === on) return;
+  A.open = on; document.body.classList.toggle('analytics', on);
+  if (on && NARROW) { document.body.classList.remove('sheet'); if (document.body.classList.contains('inspecting')) closeInspector(); }
+  if (on) renderHits();
+  syncUI(); renderAnalytics(); layout();
+}
+$('rlo').addEventListener('input', onRange); $('rhi').addEventListener('input', onRange);
+$('rreset').addEventListener('click', () => setFilter({rangeMin: null, rangeMax: null}));
+$('acsv').addEventListener('click', () => {
+  mask(); if (!MASKN) return toast('Nothing to export', 'err');
+  download(new Blob([csvText()], {type: 'text/csv;charset=utf-8'}), `georisk_utrecht_${numKey()}_${MASKN}cells.csv`);
+  toast(`Exported ${fmt(MASKN)} cells`);
+});
+$('asearch').addEventListener('input', () => {
+  const el = $('asearch'), q = el.value.toLowerCase().replace(/[^0-9a-f]/g, '');   // an h3_id is hex digits only
+  if (q !== el.value) el.value = q;
+  setFilter({searchId: q}); renderHits();
+});
+$('asearch').addEventListener('keydown', ev => { if (ev.key === 'Enter') { const b = $('ahits').querySelector('[data-i]'); if (b) jump(+b.dataset.i); } });
+$('drawer').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-i]');
+  if (b) return b.closest('#ahits') ? jump(+b.dataset.i) : selectCell(+b.dataset.i);
+  if (ev.target.closest('[data-clear]')) clearFilter();
+});
+$('ax').addEventListener('click', () => setAnalytics(false));
+$('ana').addEventListener('click', () => setAnalytics(!A.open));
+
+// ---- controls -------------------------------------------------------------------------------------------------------
+function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); writeHash(); }
+function syncUI() {
+  document.body.classList.toggle('hexmode', state.mode === 'hex');
+  $('indsec').style.opacity = state.mode === 'hex' ? 1 : 0.55;
+  document.querySelectorAll('#inds .opt').forEach(b => b.classList.toggle('on', b.dataset.k === state.ind));
+  document.querySelectorAll('#view button').forEach(b => b.classList.toggle('on', b.dataset.v === state.mode));
+  document.querySelectorAll('#dim button').forEach(b => b.classList.toggle('on', b.dataset.v === state.dim));
+  $('extrude').textContent = `Height: ${state.extrude === 'value' ? 'value' : 'terrain'}`;
+  $('extrude').style.display = state.mode === 'hex' ? '' : 'none';
+  $('follow').textContent = `Follow: ${FLY.on ? 'on' : 'off'}`;
+  $('follow').style.display = state.mode === 'terrain' && state.dim === '3d' && !NARROW ? '' : 'none';
+  $('ground').textContent = `Ground: ${state.ground === 'photo' ? 'photo' : 'elevation'}`;
+  $('ground').style.display = groundOn() && (D.texA || TL) ? '' : 'none';
+  $('play').textContent = state.run ? 'Pause' : 'Play';
+  $('ana').classList.toggle('on', A.open);
+  document.documentElement.style.setProperty('--th', $('tools').offsetHeight + 'px');
+}
+// Layout follows the window: the phone/desktop switch, the legend, the tool bar height and the deck viewport.
+function layout() {
+  const n = window.innerWidth <= 720;
+  if (n !== NARROW) {
+    NARROW = n;
+    if (n) { stopFly(); if (A.open && document.body.classList.contains('inspecting')) setAnalytics(false); }
+    else document.body.classList.remove('sheet');
+    renderLegend();
+  }
+  syncUI(); furniture(); dk.redraw();
+}
+function setDim(v) {
+  if (v !== '2d' && v !== '3d') return;
+  if (v !== state.dim) { state.dim = v; placeBuildings(); }
+  flyTo(home(), 700, true); refresh();
+}
+function resetView() { flyTo(home(), 900); }
+function togglePlay() { state.run = !state.run; last = performance.now(); syncUI(); loopGate(); }
+$('view').addEventListener('click', ev => { const b = ev.target.closest('button'); if (!b) return; state.mode = b.dataset.v; refresh(); });
+$('inds').addEventListener('click', ev => {
+  const b = ev.target.closest('.opt'); if (!b) return;
+  setInd(b.dataset.k); state.mode = 'hex'; refresh(); if (state.trace) renderInspector();
+});
+$('ovl').addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.o) state.ovl[t.dataset.o] = t.checked;
+  if (t.dataset.s) t.checked ? state.svc.add(t.dataset.s) : state.svc.delete(t.dataset.s);
+  refresh();
+});
+$('hexop').addEventListener('input', () => {
+  state.hexop = +$('hexop').value / 100; $('opv').textContent = $('hexop').value + '%';
+  syncUI(); draw(); lodSoon();
+});
+$('dim').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setDim(b.dataset.v); });
+$('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; draw(); });
+$('ex').addEventListener('change', placeBuildings);
+$('ground').addEventListener('click', () => { state.ground = state.ground === 'photo' ? 'relief' : 'photo'; refresh(); });
+$('extrude').addEventListener('click', () => { state.extrude = state.extrude === 'value' ? 'terrain' : 'value'; refresh(); });
+$('follow').addEventListener('click', () => { FLY.on = !FLY.on; if (!FLY.on) stopFly(); syncUI(); });
+$('play').addEventListener('click', togglePlay);
+$('reset').addEventListener('click', resetView);
+$('ix').addEventListener('click', closeInspector);
+$('sheetbtn').addEventListener('click', () => document.body.classList.toggle('sheet'));
+// Keys: R reset, Space play/pause, 2 and 3 the view, Esc closes. Never while typing, never with Cmd/Ctrl/Alt (Cmd+R reloads).
+addEventListener('keydown', ev => {
+  const t = ev.target, tag = t && t.tagName;
+  if (ev.key === 'Escape') {
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') t.blur();
+    stopFly();
+    if (state.trace || state.cell != null || document.body.classList.contains('inspecting')) closeInspector();
+    return;
+  }
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat) return;
+  if ((t && t.isContentEditable) || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(t.type))) return;
+  const k = ev.key.toLowerCase();
+  if (k === 'r') resetView();
+  else if (ev.code === 'Space' || k === ' ') { ev.preventDefault(); if (tag === 'BUTTON' || tag === 'INPUT') t.blur(); togglePlay(); }   // not also "press the focused button"
+  else if (k === '2') setDim('2d');
+  else if (k === '3') setDim('3d');
+});
+// Save 4K: the drawing buffer goes up for one frame and always comes back, whatever happens in between.
+let SNAPPING = false;
+$('snap').addEventListener('click', async () => {
+  if (SNAPPING) return;
+  const c = dk.getCanvas();
+  if (!c || GLDEAD) return toast('Export failed: the 3D view is not running', 'err');
+  SNAPPING = true; toast('Exporting 4K PNG…', '', 0);
+  try {
+    dk.setProps({useDevicePixels: Math.max(DPR, 3840 / c.clientWidth)});
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const size = await new Promise((res, rej) => {
+      try {
+        dk.redraw(true);                           // same task as toBlob: the picture is still in the drawing buffer
+        const wh = `${c.width}x${c.height}`;
+        c.toBlob(b => { if (!b) return rej(new Error('the browser returned no image')); download(b, `georisk_utrecht_${wh}.png`); res(wh); }, 'image/png');
+      } catch (e) { rej(e); }
+    });
+    toast(`Saved ${size.replace('x', ' × ')} PNG`);
+  } catch (err) {
+    console.warn('save 4k', err); toast('Export failed', 'err');
+  } finally {
+    dk.setProps({useDevicePixels: DPR}); SNAPPING = false; draw();
+  }
+});
+
+// ---- shareable state in the hash (view, indicator, 2D/3D, selected cell); dev switches stay in front ----------------
+function writeHash() {
+  if (!HASHLIVE) return;
+  clearTimeout(hashT);
+  hashT = setTimeout(() => {
+    const p = [...DEV, 'view=' + state.mode, 'ind=' + state.ind, 'dim=' + state.dim];
+    if (state.cell != null) p.push('cell=' + D.hexes[state.cell].id);
+    const h = '#' + p.join('&');
+    if (h === location.hash) return;
+    lastHash = h;
+    try { history.replaceState(null, '', h); } catch (e) { location.replace(h); }
+  }, 250);
+}
+addEventListener('hashchange', () => {             // a pasted or hand-edited link in the same tab
+  if (location.hash === lastHash) return;
+  lastHash = location.hash;
+  const {kv} = parseHash(location.hash), i = ID2I.get(kv.cell);
+  applyKv(kv, true); refresh();
+  if (i != null) selectCell(i); else if (!kv.cell && state.cell != null) closeInspector();
+});
+
+// ---- buildings status -----------------------------------------------------------------------------------------------
+function bldStatus(ok) {
+  const em = $('bldst'), note = $('bldnote'); if (!em) return;
+  const tot = NB_TOTAL == null ? '' : ` / ${fmt(NB_TOTAL)} total in master table`;
+  if (ok && BLD) { em.textContent = fmt(BLD.n); note.textContent = `${fmt(BLD.n)} rendered (3D)${tot}`; return; }
+  em.innerHTML = '<span class="bad">failed to load</span>';
+  note.textContent = `0 rendered (3D)${tot}. The 3D layer could not be decoded in this browser.`;
+  const cb = document.querySelector('#ovl input[data-o="bld"]'); cb.checked = false; cb.disabled = true; state.ovl.bld = false;
+  toast('Buildings failed to load', 'err', 5000);
+}
+
+// ---- render loop: runs only while something moves (water playing and visible, or a follow flight) --------------------
+function animating() {
+  return !document.hidden && !GLDEAD && ((state.run && state.ovl.flow) || !!FLY.a || !!HUD);
+}
+function loopGate() {
+  if (animating()) {
+    if (!RAF) { if (!RUNNING) last = performance.now(); RUNNING = true; RAF = requestAnimationFrame(tick); }
+  } else { if (RAF) cancelAnimationFrame(RAF); RAF = 0; RUNNING = false; }
+}
+let hudN = 0, hudT = last, hudWorst = 0;
+function tick(now) {
+  RAF = 0;
+  if (HUD) {
+    hudN++; hudWorst = Math.max(hudWorst, now - last);
+    if (now - hudT >= 1000) {
+      HUD.textContent = `${Math.round(hudN * 1000 / (now - hudT))} fps · worst frame ${Math.round(hudWorst)} ms · ${window.__mesh.triangles.toLocaleString()} terrain triangles${TL ? ' · photo chunks per size ' + window.__lod().join('/') : ''}`;
+      hudN = 0; hudT = now; hudWorst = 0;
+    }
+  }
+  if (state.run) state.t = (state.t + Math.max(0, Math.min(250, now - last)) * 0.9) % 1e9;
+  last = now;
+  flyStep(now);
+  draw();
+  loopGate();
+}
+window.__st = () => ({view: state.mode, ind: state.ind, dim: state.dim, cell: state.cell == null ? null : D.hexes[state.cell].id,
+  running: !!RAF, drawn: DRAWN, narrow: NARROW, pass: (mask(), MASKN), cells: D.hexes.length, gldead: GLDEAD, under: under(), zoom: VS.zoom, pitch: VS.pitch});
+
+refresh(); furniture();
+if (window.ResizeObserver) { const ro = new ResizeObserver(layout); ro.observe($('map')); ro.observe($('tools')); }
+addEventListener('resize', layout);
+document.addEventListener('visibilitychange', loopGate);
+loadBuildings().then(() => { window.__bldReady = BLD ? BLD.nv : 0; bldStatus(true); })
+  .catch(e => { console.warn('buildings', e); window.__bldReady = -1; bldStatus(false); });
+if (HASH.kv.cell && ID2I.has(HASH.kv.cell)) selectCell(ID2I.get(HASH.kv.cell), {fly: false});
+HASHLIVE = true;
+</script>
+</body>
+</html>
