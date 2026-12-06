@@ -128,6 +128,20 @@ def prepare(g, area, kinds, stats):
     return g[~dup].reset_index(drop=True)
 
 
+def clip_polygons(g, area, stats):
+    """Cut the polygons to the area: TOP10NL sea and big-lake polygons reach far outside it
+    (one sea polygon alone is 6,530 km2 against a 9,629 km2 area)."""
+    stats["area_km2_before_clip"] = round(float(g.geometry.area.sum()) / 1e6, 2)
+    cut = g.geometry.intersection(area)
+    changed = ~cut.geom_equals(g.geometry)
+    g = g.copy()
+    g["geometry"] = only(cut, ("Polygon", "MultiPolygon")).values
+    keep = ~g.geometry.is_empty                  # only touched the edge: nothing left inside
+    stats["clipped_to_area"] = int((changed & keep).sum())
+    stats["empty_after_clip_dropped"] = int((~keep).sum())
+    return g[keep].reset_index(drop=True)
+
+
 def release(name, gdf, pk, stats, collection, snapshot, extra_notes):
     qa = qa_vector(gdf, name, pk)
     out = OUT / name
@@ -144,7 +158,8 @@ def release(name, gdf, pk, stats, collection, snapshot, extra_notes):
         "notes": [
             area_note,
             "asked by M3 for gold/hydro/flow_paths and outlets (burned into the DTM, ADR-020); M3 reads only the geometry",
-            "features that intersect the area are kept whole (not clipped)",
+            ("waterways that intersect the area are kept whole (not clipped)" if name == "waterways"
+             else "waterbodies are clipped to the area"),
             "invalid geometries repaired with make_valid; only the parts of the contract geometry type are kept",
         ] + extra_notes,
     }, {
@@ -157,6 +172,10 @@ def release(name, gdf, pk, stats, collection, snapshot, extra_notes):
 
 
 def main():
+    todo = set(sys.argv[1:]) or {"waterways", "waterbodies"}    # e.g. `build_water.py waterbodies`
+    bad = todo - {"waterways", "waterbodies"}
+    if bad:
+        raise SystemExit(f"unknown layer(s): {sorted(bad)}")
     area = study_area()
     shapely.prepare(area)
     bbox = tuple(round(v) for v in area.bounds)
@@ -164,6 +183,13 @@ def main():
     print(f"run mode: {RUN_MODE} | area km2: {round(area.area / 1e6)} | bbox {bbox} | output: {OUT}", flush=True)
 
     # ---- waterways (LineString)
+    if "waterways" in todo:
+        make_waterways(area, bbox, tag)
+    if "waterbodies" in todo:
+        make_waterbodies(area, bbox, tag)
+
+
+def make_waterways(area, bbox, tag):
     pages = download_pages("waterdeel_lijn", bbox, MODE_DATA / "bronze" / f"top10nl_waterdeel_lijn_{tag}")
     snap = file_date(pages[0])
     raw = read_pages(pages)
@@ -187,12 +213,14 @@ def main():
         "tidal from getijdeinvloed (ja/nee); culverts, covered and dry ditches are kept (water still flows there)",
     ])
 
-    # ---- waterbodies (Polygon)
+
+def make_waterbodies(area, bbox, tag):
     pages = download_pages("waterdeel_vlak", bbox, MODE_DATA / "bronze" / f"top10nl_waterdeel_vlak_{tag}")
     snap = file_date(pages[0])
     raw = read_pages(pages)
     st = {"source_features": int(len(raw))}
     g = prepare(raw, area, ("Polygon", "MultiPolygon"), st)
+    g = clip_polygons(g, area, st)
     polys = gpd.GeoDataFrame({
         "waterbody_id": g["src_id"].astype("string"),
         "water_type": g["typewater"].astype("string") if "typewater" in g else pd.Series(pd.NA, index=g.index, dtype="string"),
@@ -202,7 +230,8 @@ def main():
                "by_type": polys["water_type"].value_counts().head(10).to_dict(),
                "multipolygon": int((polys.geom_type == "MultiPolygon").sum())})
     release("waterbodies", polys, "waterbody_id", st, "waterdeel_vlak", snap, [
-        "waterbody_id = TOP10NL feature id (uuid); water_type = typewater; area_m2 from the geometry (not clipped)",
+        "waterbody_id = TOP10NL feature id (uuid); water_type = typewater; area_m2 from the clipped geometry",
+        "unlike the lines, waterbodies ARE clipped to the area: sea and big-lake polygons reach far outside it",
         "polygons are not cut against each other",
     ])
 
