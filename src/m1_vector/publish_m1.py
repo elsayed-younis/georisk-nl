@@ -41,6 +41,9 @@ PRODUCTS = {
     "green_public": ("silver", "vector/green_public", "green_public", "green_public.parquet", RUN_MODE),
     "road_graph_drive": ("silver", "network/road_graph", "road_graph_drive", "road_graph_drive.graphml", RUN_MODE),
     "hospital_drive": ("silver", "access/hospital_drive", "hospital_drive", "hospital_drive.parquet", RUN_MODE),
+    "landuse": ("silver", "vector/landuse", "landuse", "landuse.parquet", RUN_MODE),
+    "waterways": ("silver", "water/waterways", "waterways", "waterways.parquet", RUN_MODE),
+    "waterbodies": ("silver", "water/waterbodies", "waterbodies", "waterbodies.parquet", RUN_MODE),
 }
 # one upload log per run mode: a sample upload must never block (or be mistaken for) the prod upload
 LOG = MODE_DATA / "work" / "run_ids.json"
