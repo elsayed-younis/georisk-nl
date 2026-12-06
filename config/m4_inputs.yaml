@@ -10,7 +10,7 @@
 sample:
   master_table:
     product: master/master_table
-    run_id: 20261128T113713728Z-0464     # M3 PR #14, 4116 res 9 cells
+    run_id: 20261206T004924396Z-89a9     # supersedes 20261128T113713728Z-0464: same values + terrain columns (dem_*, downstream_h3_id) and ring_partly_outside_aoi
     file: master_table.parquet
 
 prod:

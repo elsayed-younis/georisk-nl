@@ -20,7 +20,7 @@ SHA-256 against the run manifest.
 
 | RUN_MODE | Input | Output | Status |
 |---|---|---|---|
-| `sample` | `gold/samples/master/master_table`, run `20261128T113713728Z-0464` (4116 cells) | `gold/samples/risk/final_livability_table` | ready to run (needs `AZURE_SAS_GOLD`) |
+| `sample` | `gold/samples/master/master_table`, run `20261206T004924396Z-89a9` (4116 cells; supersedes `...-0464`) | `gold/samples/risk/final_livability_table` | ready to run (needs `AZURE_SAS_GOLD`) |
 | `prod` | `gold/master/master_table` (full Randstad) | `gold/risk/final_livability_table` | waits for M3 prod (`run_id: null`); upload needs `--confirm-prod` |
 
 `RUN_MODE` comes from the shell, then `.env`, default `sample`. Sample and prod use separate local folders
@@ -125,6 +125,10 @@ cut by winsorizing, near-constant / heavy-tail flags and the pairs with |Spearma
    delivered, M3 and M4 publish new runs.
 
 ## 6. Golden Tile results (master run `20261128T113713728Z-0464`, model_version `cad694784ec4468b`)
+
+Rebuilt on 6 Dec 2026 on master run `20261206T004924396Z-89a9` (same values, plus the terrain columns): published as
+`final_livability_table` run `20261206T004951268Z-d3b6`, which supersedes `...-ed24`. Every number in this section is
+unchanged (same class counts, same model_version).
 
 QA PASS · 4116 cells · 56 columns · no NaN in `livability_score` or `flood_domain_score`.
 
