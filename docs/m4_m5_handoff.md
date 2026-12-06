@@ -14,6 +14,11 @@
 | `master/h3_cells` | `20261128T112439064Z-527a` | cell geometry (EPSG:28992), join on `h3_id` |
 | `master/master_table` | `20261128T113713728Z-0464` | only if you need a column M4 does not carry |
 
+Newer Golden Tile runs were published on 6 Dec 2026. Use them once M0 pins them in `release.json`:
+`master/master_table` `20261206T004924396Z-89a9` (same values as `...-0464`, plus `dem_mean_m`, `dem_min_m`,
+`downstream_h3_id` and `ring_partly_outside_aoi`) and `risk/final_livability_table` `20261206T004951268Z-d3b6`
+(identical scores and classes, built on that master run).
+
 - One row per res 9 H3 cell: **4116 rows** on the Golden Tile, `h3_id` unique, same cell set as `h3_cells`.
 - The table has **no geometry**: join `final_livability_table.h3_id = h3_cells.h3_id` (1:1). For web maps reproject to
   EPSG:3857 (or use `h3_id` directly with an H3-aware layer).
