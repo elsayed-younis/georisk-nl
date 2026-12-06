@@ -54,3 +54,27 @@ def test_aoi_cells_equal_the_geometric_overlap_for_a_multi_part_aoi():
     # row order and how the land is split into rows do not change the result
     assert aoi_cells(aoi.iloc[::-1]) == cells
     assert aoi_cells(gpd.GeoDataFrame(geometry=[land], crs=28992)) == cells
+
+
+def test_land_area_in_blocks_equals_the_one_shot_intersection():
+    """build_cells.land_area cuts the land into squares first (speed); the areas must be those of the plain
+    intersection, also for cells that straddle a square edge, lie in a lake, or lie outside the land."""
+    import numpy as np
+    from shapely.geometry import Polygon
+
+    import build_cells as bc
+    from m3_utils import cells_gdf
+
+    land = Polygon([(128000, 448000), (148000, 448500), (147000, 463000), (129000, 462000)],
+                   [[(131000, 452000), (134000, 452000), (134000, 456000), (131000, 456000)]])
+    aoi = gpd.GeoDataFrame(geometry=[shapely.segmentize(land, 50)], crs=28992)
+    found = aoi_cells(aoi)
+    cells = sorted({n for c in found for n in h3.grid_disk(c, 3)})          # with cells in the lake and outside
+    g = cells_gdf(cells)
+    one_shot = g.geometry.intersection(aoi.geometry.iloc[0]).area.to_numpy()
+    for block in (2500, 10000):                                             # many squares, and few
+        got = bc.land_area(g.geometry, aoi.geometry.iloc[0], block_m=block)
+        assert np.allclose(got, one_shot, rtol=0, atol=1e-6), float(np.abs(got - one_shot).max())
+    assert (one_shot == 0).any() and (one_shot > 0).any() and (np.isclose(one_shot, g.geometry.area)).any()
+    cov = (bc.land_area(g.geometry, aoi.geometry.iloc[0]) / g.geometry.area)
+    assert cov.between(0, 1 + 1e-12).all() and set(g.loc[cov > 0, "h3_id"]) == found

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import geopandas as gpd
 import h3
 import numpy as np
+import shapely
 
 from m3_utils import (OUT, OWNER, PROCESSING_VERSION, RES, ROOT, RUN_MODE, TILE_RES, VERSION, cells_gdf,
                       now_iso, source_run_ids, universe, vector_path, write_release)
@@ -27,8 +28,33 @@ def build_h3_cells(cells, aoi):
     g["resolution"] = np.int8(RES)
     g["area_m2"] = g.geometry.area.astype("float64")
     land = aoi.geometry.union_all()
-    g["coverage_fraction"] = (g.geometry.intersection(land).area / g["area_m2"]).clip(0, 1).astype("float32")
+    g["coverage_fraction"] = (land_area(g.geometry, land) / g["area_m2"]).clip(0, 1).astype("float32")
     return g[["h3_id", "resolution", "area_m2", "coverage_fraction", "geometry"]]
+
+
+BLOCK_M = 10000     # side of the squares the land is cut into before the cells are intersected with it
+
+
+def land_area(geoms, land, block_m=BLOCK_M):
+    """Area of every geometry that lies inside `land` (m2), = geoms.intersection(land).area.
+
+    Intersecting each cell with the whole land polygon costs one pass over all its vertices per cell (the Randstad
+    land has ~290,000 vertices and 103,065 cells: over 20 minutes without finishing on the prod VM). The land is
+    cut once into squares of `block_m`, and each cell meets only the pieces of the squares it touches. The squares
+    tile the plane, so the areas add up to the same number."""
+    minx, miny, maxx, maxy = geoms.total_bounds
+    xs = np.arange(np.floor(minx / block_m) * block_m, maxx, block_m)
+    ys = np.arange(np.floor(miny / block_m) * block_m, maxy, block_m)
+    if len(xs) * len(ys) <= 1:
+        return geoms.intersection(land).area.to_numpy("float64")
+    boxes = shapely.box(*np.array([(x, y, x + block_m, y + block_m) for x in xs for y in ys]).T)
+    pieces = shapely.intersection(land, boxes)
+    keep = ~shapely.is_empty(pieces)
+    boxes, pieces = boxes[keep], pieces[keep]
+    out = np.zeros(len(geoms), dtype="float64")
+    cell, box = shapely.STRtree(boxes).query(geoms.to_numpy(), predicate="intersects")
+    np.add.at(out, cell, shapely.area(shapely.intersection(geoms.to_numpy()[cell], pieces[box])))
+    return out
 
 
 def notes_for(mode, n_cells, n_tiles):
