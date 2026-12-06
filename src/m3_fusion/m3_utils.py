@@ -99,12 +99,23 @@ def source_run_ids():
 
 
 def aoi_cells(aoi):
-    """Every res 9 cell that overlaps the AOI land polygon (h3 contain="overlap")."""
+    """Every res 9 cell that overlaps the AOI land polygon (h3 contain="overlap").
+
+    The land is unioned in its own CRS, where it is valid, and each polygon part goes to H3 on its own. Reprojected
+    to WGS84 two of the four provinces are no longer valid polygons, and a union of invalid polygons gives a
+    different result on different machines (GEOS on arm64 macOS vs x86-64 Linux: 102,982 vs 102,945 cells, both
+    short of the 103,065 cells that intersect the land). Part by part there is nothing to union after the
+    reprojection, so the result is the same everywhere and equals the geometric test in EPSG:28992."""
+    import geopandas as gpd
     import h3
 
-    land = aoi.to_crs(4326).geometry.union_all()
-    shape = h3.geo_to_h3shape(land.__geo_interface__)
-    return set(h3.h3shape_to_cells_experimental(shape, RES, contain="overlap"))
+    land = aoi.geometry.union_all()
+    parts = gpd.GeoSeries(list(getattr(land, "geoms", [land])), crs=aoi.crs).to_crs(4326)
+    cells = set()
+    for part in parts:
+        shape = h3.geo_to_h3shape(part.__geo_interface__)
+        cells.update(h3.h3shape_to_cells_experimental(shape, RES, contain="overlap"))
+    return cells
 
 
 def randstad_tiles_cfg():

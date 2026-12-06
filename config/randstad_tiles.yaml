@@ -12,6 +12,7 @@ tiles_res5:
 - 85196837fffffff
 - 85196883fffffff
 - 85196887fffffff
+- 8519688bfffffff
 - 8519688ffffffff
 - 85196893fffffff
 - 851968a3fffffff
@@ -78,8 +79,8 @@ tiles_res5:
 - 85196d77fffffff
 - 851fa493fffffff
 - 851fa497fffffff
-count: 76
-res9_cells_overlapping_aoi: 102982
+count: 77
+res9_cells_overlapping_aoi: 103065
 res9_cells_per_tile_min_max:
 - 1
 - 2401

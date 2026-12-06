@@ -10,8 +10,8 @@ Owner: M3 · Contract: `docs/SCHEMA.md` §3 (v1.1) · Code: `src/m3_fusion/` · 
 
 | | Golden Tile (done) | Prod (this design) |
 |---|---|---|
-| Cells | 4116 res 9 (children of 12 res 6) | **102,982** res 9 overlapping `randstad_land` (`config/randstad_tiles.yaml`) |
-| Processing tiles | 4 res 5 | **76** res 5 (1 – 2401 cells each) |
+| Cells | 4116 res 9 (children of 12 res 6) | **103,065** res 9 overlapping `randstad_land` (`config/randstad_tiles.yaml`) |
+| Processing tiles | 4 res 5 | **77** res 5 (1 – 2401 cells each) |
 | Inputs | `silver/samples/...` | `silver/...` prod runs from M1 and M2 |
 | Outputs | `gold/samples/master/{h3_cells,master_table,building_cell_map}` | `gold/master/{h3_cells,master_table,building_cell_map}` |
 | Columns, rules | SCHEMA §3.1 – 3.3 | **unchanged**: the same per-cell logic (`build_master.compute`) |
@@ -38,7 +38,7 @@ The aggregation rules do not change. Prod changes only *which cells* are process
 # every script runs with RUN_MODE=prod in the environment (as in M1/M2); prod data lives in data/m3/prod/
 fetch_inputs.py                  # silver prod runs -> data/m3/prod/in (SHA-256 vs _manifest.json)
 generate_tiles.py                # unchanged; re-run only if the AOI run changes
-build_cells.py                   # h3_cells for 102,982 cells (coverage_fraction vs randstad_land)
+build_cells.py                   # h3_cells for 103,065 cells (coverage_fraction vs randstad_land)
 build_master.py                  # pass 1: population for all cells
                                  # global: hospital Dijkstra (node -> m)
                                  # pass 2: per res 5 tile -> data/m3/work/prod/tiles/<tile>.parquet  (resumable)
@@ -74,7 +74,7 @@ this).
 
 | Check | Rule |
 |---|---|
-| Coverage | union of the tile parquets == the 102,982 universe; every `h3_id` once; valid at res 9 |
+| Coverage | union of the tile parquets == the 103,065 universe; every `h3_id` once; valid at res 9 |
 | `h3_cells` | `coverage_fraction` > 0 for every row (the universe is "overlaps land"); Σ area_m2 vs union area (no overlap) |
 | Population | Σ `pop_total` vs Σ published squares × overlap share: **±1 %** overall **and per tile** |
 | Driver regression | the prod driver (windowed reads, per-tile vectors, global Dijkstra) run on the **Golden Tile sample inputs** must equal the published sample `master_table` (rtol 1e-6). This keeps "tiled == monolithic" honest for the new code path |
@@ -89,7 +89,7 @@ whole array), and a driver test on 2 small synthetic tiles.
 
 | Item | Estimate | Basis |
 |---|---|---|
-| Master table | 102,982 rows × ~60 columns ≈ 30–60 MB parquet | Golden Tile × 25 |
+| Master table | 103,065 rows × ~60 columns ≈ 30–60 MB parquet | Golden Tile × 25 |
 | `h3_cells` | ~103 k polygons, ~20–40 MB | Golden Tile × 25 |
 | `building_cell_map` | a few million rows (Randstad share of 3D BAG) | **unmeasured** until M1 prod |
 | Inputs to download | ~5–10 GB (5 m mosaics compress well outside the AOI) | M2 §6 |
