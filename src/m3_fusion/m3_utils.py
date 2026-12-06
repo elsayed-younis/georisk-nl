@@ -10,6 +10,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -65,6 +66,27 @@ def raster_path(name):
     return IN / "raster" / name / f"{name}.tif"
 
 
+def unavailable_rasters(mode=None):
+    """raster -> missing_reason for rasters the config declares unavailable (`unavailable: <reason>`, run_id null).
+
+    A declared raster is an upstream product that does not exist for this run (source outage), stated on purpose
+    in config/m3_inputs.yaml. Its master columns are NULL for every cell with that missing_reason. A raster that
+    is merely absent (no declaration) still gives input_raster_not_available and an unpublishable table."""
+    out = {}
+    for name, v in inputs_cfg(mode)["raster"].items():
+        reason = v.get("unavailable")
+        if reason is None:
+            continue
+        if not isinstance(reason, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", reason):
+            raise RuntimeError(f"config/m3_inputs.yaml raster {name}: unavailable must be a snake_case reason, "
+                               f"got {reason!r}")
+        if v.get("run_id"):
+            raise RuntimeError(f"config/m3_inputs.yaml raster {name}: declared unavailable ({reason}) but pinned to "
+                               f"run_id {v['run_id']}; keep one of the two")
+        out[name] = reason
+    return out
+
+
 def source_run_ids():
     """dataset -> run_id actually used (read from the marker fetch_inputs.py wrote next to each file)."""
     out = {}
@@ -72,7 +94,7 @@ def source_run_ids():
         for name in inputs_cfg()[kind]:
             marker = IN / kind / name / "_source.json"
             if marker.exists():
-                out[name] = json.loads(marker.read_text())["run_id"]
+                out[name] = json.loads(marker.read_text(encoding="utf-8"))["run_id"]
     return out
 
 

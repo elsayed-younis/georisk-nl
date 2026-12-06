@@ -22,6 +22,20 @@ Owner: M3 · Contract: `docs/SCHEMA.md` §3 (v1.1) · Code: `src/m3_fusion/` · 
 .venv/bin/python src/m3_fusion/publish_m3.py          # dry run; --upload to publish to gold (sample)
 ```
 
+The whole M3 → M4 chain in one command (sample on a laptop, `RUN_MODE=prod` on the Azure VM):
+
+```bash
+pip install -r infrastructure/requirements-m3.txt
+.venv/bin/python src/m3_fusion/run_pipeline.py                                        # check stage, uploads nothing
+RUN_MODE=prod .venv/bin/python src/m3_fusion/run_pipeline.py --upload --confirm-prod  # check stage, then M3 and M4 to gold
+```
+
+The check stage builds the master table, plans the upload (dry run), then builds and checks M4 on that local table
+(`fetch_master.py --local`, marked `local:<sha>`, which `publish_m4.py` refuses). The upload stage starts only if
+both QA reports are PASS: the lake has no Delete, so M4 is checked before M3 goes up. After the M3 upload, M4 is
+rebuilt on the published run and published. `--only <steps>` runs part of it, `--dry-run` prints the commands.
+In prod `build_master.py` resumes from its tile cache, so a stopped run can be started again with the same command.
+
 `config/m3_inputs.yaml` pins the silver `run_id` of every input. `run_id: null` means the input is not published
 yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records `local:<sha256[:12]>`.
 
@@ -46,6 +60,23 @@ yet: `fetch_inputs.py` then copies the local build and `source_run_ids` records 
 `valid_pixel_frac_<x>` = valid covered area / cell area (minus masked area); NoData and "outside raster" both lower it.
 `missing_reason_<x>` is filled only where the value is NULL (`no_valid_pixels`, `all_source_squares_suppressed`,
 `no_population`, `ring_outside_study_area`, ...). Every rule is also stored in `product.json → aggregation_method`.
+
+**A raster that is not there.** Two cases, both give NULL columns (never 0), `valid_pixel_frac_<x>` = 0 and
+`n_contrib_<x>` = 0 for every cell:
+
+| Case | `missing_reason_<x>` | qa_report | Publishable |
+|---|---|---|---|
+| The file is absent and nothing is declared | `input_raster_not_available` | `INCOMPLETE`, listed in `missing_inputs` | no, `publish_m3.py` refuses |
+| Declared in `config/m3_inputs.yaml`: `{run_id: null, unavailable: <reason>}` | `<reason>` | `PASS`, listed in `declared_unavailable` | yes |
+
+A declaration is a written decision that the upstream product does not exist for this run. It is refused if the
+raster also has a `run_id`, if its file is present in `data/m3/.../in/raster/`, or for the `dtm` (the terrain columns
+need it). `product.json` records it in `unavailable_inputs`, `aggregation_method` and `notes`.
+
+Prod run of December 2026: `imperviousness` is declared `upstream_clms_outage` (CLMS/EEA download returns 403, M2
+on Issue #16), so `imperv_frac` is NULL for all cells with `missing_reason_imperv_frac = upstream_clms_outage`.
+When M2 delivers the raster: remove `unavailable`, pin the `run_id`, rebuild and publish a new run with
+`--supersede` (the tile cache key includes the declaration, so every tile is recomputed).
 
 ## Processing tiles (H3 hierarchy, not geometry)
 

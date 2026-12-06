@@ -91,14 +91,17 @@ def main():
     sc.validate(scoring, load_yaml("weights.yaml"), load_yaml("thresholds.yaml"), set(master.columns))
     rows, rho, pairs = diagnose(master, scoring)
     meta = {"run_mode": mode, "rows": len(master), "model_version": model_version(), "generated_at": now_iso(),
-            "master_run_id": json.loads((src / "_source.json").read_text())["run_id"]}
+            "master_run_id": json.loads((src / "_source.json").read_text(encoding="utf-8"))["run_id"]}
     dest = out_dir / "indicator_diagnostics"
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "report.json").write_text(json.dumps(
         {**meta, "indicators": rows, "correlated_pairs": pairs,
-         "spearman": rho.round(3).replace({np.nan: None}).to_dict()}, indent=2, default=str))
+         "spearman": rho.round(3).replace({np.nan: None}).to_dict()}, indent=2, default=str), encoding="utf-8")
     (dest / "report.md").write_text(markdown(rows, pairs, meta), encoding="utf-8")
-    print((dest / "report.md").read_text())
+    # the report has non-ASCII signs (ρ, ≥, ×) that a cp1252 console (Windows) cannot print
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print((dest / "report.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

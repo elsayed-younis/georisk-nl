@@ -8,7 +8,7 @@
 No Delete permission and no overwrite: each product is uploaded ONCE per mode (data/m4[/prod]/work/run_ids.json).
 A corrected build goes up as a NEW run_id with --supersede (the old run_id is recorded in the manifest).
 Refuses: QA not PASS, qa_report run_mode != RUN_MODE, build older than config/scoring.yaml (model_version),
-prod without --confirm-prod.
+a build on a local master table (fetch_master.py --local), prod without --confirm-prod.
 """
 import argparse
 import json
@@ -36,12 +36,16 @@ def plan(out_dir, log, supersede, mode="sample"):
     for f in files:
         if not f.exists():
             raise SystemExit(f"missing {f}: run build_risk.py first")
-    meta = json.loads((out_dir / "product.json").read_text())
-    qa = json.loads((out_dir / "qa_report.json").read_text())
+    meta = json.loads((out_dir / "product.json").read_text(encoding="utf-8"))
+    qa = json.loads((out_dir / "qa_report.json").read_text(encoding="utf-8"))
     if qa.get("checks", {}).get("status") != "PASS":
         raise SystemExit(f"QA status {qa.get('checks', {}).get('status')!r}: not publishable")
     if qa.get("run_mode", "sample") != mode:
         raise SystemExit(f"build is {qa.get('run_mode')!r} but RUN_MODE={mode}: rebuild in this mode")
+    src_run = str((meta.get("source_run_ids") or {}).get("master_table", ""))
+    if src_run.startswith("local:"):
+        raise SystemExit(f"built on a local master table ({src_run}, pre-publish check): fetch the published run "
+                         "with fetch_master.py and rebuild")
     if meta.get("model_version") != model_version():
         raise SystemExit("config/scoring.yaml changed since the build (model_version differs): rebuild first")
     prev = [e for e in log if e["requested"] == PRODUCT]
@@ -63,7 +67,7 @@ def main():
     load_dotenv(ROOT / ".env", override=False)
     _, out_dir, work = paths(mode)
     log_file = work / "run_ids.json"
-    log = json.loads(log_file.read_text()) if log_file.exists() else []
+    log = json.loads(log_file.read_text(encoding="utf-8")) if log_file.exists() else []
 
     files, prev, skip = plan(out_dir / NAME, log, args.supersede, mode)
     print(f"gold / {'samples/' if mode == 'sample' else ''}{PRODUCT}/run_id=<new>/   (RUN_MODE={mode})")
@@ -74,7 +78,7 @@ def main():
     elif args.upload:
         import common.lake as lake
         t = time.time()
-        meta = json.loads(files[1].read_text())
+        meta = json.loads(files[1].read_text(encoding="utf-8"))
         extra = {"product_version": VERSION, "model_version": meta["model_version"],
                  "methodology_status": meta.get("methodology_status"),
                  **({"supersedes_run_id": prev["run_id"]} if prev else {})}
@@ -86,7 +90,7 @@ def main():
         log.append({"requested": PRODUCT, "product": m["product"], "run_id": m["run_id"], "prefix": m["prefix"],
                     "model_version": meta["model_version"]})
         work.mkdir(parents=True, exist_ok=True)
-        log_file.write_text(json.dumps(log, indent=2))
+        log_file.write_text(json.dumps(log, indent=2), encoding="utf-8")
     if not args.upload:
         print("DRY RUN: nothing uploaded")
 

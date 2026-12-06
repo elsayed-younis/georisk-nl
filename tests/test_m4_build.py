@@ -102,3 +102,31 @@ def test_prod_build_end_to_end_with_m3_d1_flag(tmp_path, monkeypatch):
     assert skip is None and prev is None
     with pytest.raises(SystemExit, match="rebuild in this mode"):
         publish_m4.plan(out, [], supersede=False, mode="sample")
+
+
+def test_prod_build_with_an_undelivered_indicator(tmp_path, monkeypatch):
+    """imperv_frac NULL for every cell (M3 missing_reason upstream_clms_outage): the release says so, heat keeps its
+    weight on lst and canopy, and its completeness of 0 is not counted against the gate (fixture: all else complete)."""
+    from test_m4_scoring import outage
+    src = tmp_path / "in" / "master_table"
+    src.mkdir(parents=True)
+    outage(40).to_parquet(src / "master_table.parquet", index=False)
+    (src / "product.json").write_text(json.dumps({"license": "CC BY 4.0"}))
+    (src / "_source.json").write_text(json.dumps({"run_id": "prod-run", "run_mode": "prod"}))
+    monkeypatch.setattr(build_risk, "paths", lambda mode: (tmp_path / "in", tmp_path / "out", tmp_path / "work"))
+    monkeypatch.setenv("RUN_MODE", "prod")
+    build_risk.main()
+
+    out = tmp_path / "out" / build_risk.NAME
+    t = pd.read_parquet(out / f"{build_risk.NAME}.parquet")
+    prod = json.loads((out / "product.json").read_text())
+    qa = json.loads((out / "qa_report.json").read_text())
+    assert qa["checks"]["status"] == "PASS" and "unknown" not in qa["stats"]["risk_class_counts"]
+    assert t["imperv_frac_value"].isna().all() and (t["imperv_frac_completeness"] == 0).all()
+    assert prod["unavailable_indicators"] == {"imperv_frac": {"upstream_clms_outage": 40}}
+    assert qa["stats"]["unavailable_indicators"] == prod["unavailable_indicators"]
+    ew = prod["effective_weights"]
+    assert "imperv_frac" not in ew and ew["lst_mean_c"] + ew["canopy_fraction"] == pytest.approx(0.2, abs=1e-5)
+    assert prod["weights"]["imperv_frac"] == pytest.approx(0.2 * 0.3333)     # approved weights still listed as approved
+    assert any(n.startswith("not available in this run") and "imperv_frac (upstream_clms_outage)" in n
+               for n in prod["notes"])

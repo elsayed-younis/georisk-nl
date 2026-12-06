@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dotenv import load_dotenv
 
-from m3_utils import IN, ROOT, RUN_MODE, inputs_cfg, sha256
+from m3_utils import IN, ROOT, RUN_MODE, inputs_cfg, sha256, unavailable_rasters
 
 LOCAL_VECTOR = {   # name -> (folder under data/m1/out)
     "aoi": "aoi_randstad_land", "buildings": "buildings", "population_100m": "population_100m",
@@ -89,9 +89,14 @@ def main():
             missing(name, dest)
         else:
             from_local(ROOT / "data" / "m1" / "out" / LOCAL_VECTOR[name], v["file"], dest)
+    declared = unavailable_rasters()
     for name, v in cfg["raster"].items():
         dest = IN / "raster" / name
-        if v["run_id"] and cc is not None:
+        if name in declared:
+            shutil.rmtree(dest, ignore_errors=True)    # local cache only: a stale file must not be aggregated
+            print("UNAVAILABLE", name, f"(declared in config: {declared[name]}) -> its columns will be NULL",
+                  flush=True)
+        elif v["run_id"] and cc is not None:
             from_lake(cc, f"rasters/{name}", v.get("run_mode", "sample"), v["run_id"], f"{name}.tif", dest)
         elif RUN_MODE == "prod":
             missing(name, dest)

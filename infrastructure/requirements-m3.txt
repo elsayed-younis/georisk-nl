@@ -1,0 +1,7 @@
+# M3 (H3 fusion) and M4 (risk scoring) additions (do not edit shared requirements.in)
+-r requirements.in
+
+# zonal statistics with coverage fractions (src/m3_fusion/zonal.py); tested with 0.3.0
+exactextract>=0.3
+# config/*.yaml (m3_utils, m4_utils)
+pyyaml

@@ -46,6 +46,11 @@ build_master.py                  # pass 1: population for all cells
 publish_m3.py    --upload --confirm-prod
 ```
 
+`src/m3_fusion/run_pipeline.py` runs these steps and the M4 steps in order, with M4 checked on the local master
+table before anything is uploaded (see `docs/m3_fusion.md`). Inputs as of 6 Dec 2026: the 6 M1 and 12 M2 prod runs
+are pinned in `config/m3_inputs.yaml`; `imperviousness` is declared `upstream_clms_outage` (§7 table below predates
+this).
+
 **Per tile (pass 2):**
 1. cells = children of the tile ∩ universe;
 2. vectors: `sindex.query(tile_bbox + buffer, predicate="intersects")`, with a buffer of one res 9 ring

@@ -49,7 +49,7 @@ def main():
     if prod and args.upload and not args.confirm_prod:
         raise SystemExit("RUN_MODE=prod uploads to gold/master (the production path): add --confirm-prod")
     load_dotenv(ROOT / ".env", override=True)
-    log = json.loads(LOG.read_text()) if LOG.exists() else []
+    log = json.loads(LOG.read_text(encoding="utf-8")) if LOG.exists() else []
 
     for name in [args.only] if args.only else list(PRODUCTS):
         product, data_name = PRODUCTS[name]
@@ -57,8 +57,8 @@ def main():
         files = [d / data_name, d / "product.json", d / "qa_report.json"]
         for f in files:
             assert f.exists(), f"missing {f}: run the build script first"
-        meta = json.loads((d / "product.json").read_text())
-        qa = json.loads((d / "qa_report.json").read_text())
+        meta = json.loads((d / "product.json").read_text(encoding="utf-8"))
+        qa = json.loads((d / "qa_report.json").read_text(encoding="utf-8"))
         if qa.get("checks", {}).get("missing_inputs"):
             raise SystemExit(f"{name}: INCOMPLETE, missing inputs {qa['checks']['missing_inputs']} - not publishable")
         if qa.get("run_mode") != RUN_MODE:
@@ -68,6 +68,8 @@ def main():
             raise SystemExit(f"{name}: qa_report status {qa.get('checks', {}).get('status')!r} - prod needs PASS")
         local = [k for k, v in (meta.get("source_run_ids") or {}).items() if str(v).startswith("local:")]
         print(f"gold / {'' if prod else 'samples/'}{product}/run_id=<new>/  local inputs: {local or 'none'}")
+        if meta.get("unavailable_inputs"):
+            print(f"    DECLARED UNAVAILABLE (columns NULL for every cell): {meta['unavailable_inputs']}")
         for f in files:
             print(f"    {f.name:35} {f.stat().st_size / 1e6:8.2f} MB")
         prev = [e for e in log if e["requested"] == product]
