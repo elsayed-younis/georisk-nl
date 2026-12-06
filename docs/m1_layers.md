@@ -40,7 +40,7 @@ The first-stage samples (buildings, population, services, green_public, road_gra
 |---|---|---|
 | `silver/water/waterways` | `20261206T025647742Z-d385` | 35,083 lines, 3,259 km |
 | `silver/water/waterbodies` | `20261206T025802690Z-d9ca` | 5,748 polygons, 25.2 km2 (built before the clip rule; see Decisions) |
-| `silver/vector/landuse` | not uploaded (v2) | 80,228 polygons, QA PASS locally |
+| `silver/vector/landuse` | not uploaded (v2 cancelled) | 80,228 polygons, QA PASS locally |
 
 ## Scripts
 
@@ -52,9 +52,9 @@ The first-stage samples (buildings, population, services, green_public, road_gra
 | `build_buildings.py` | bronze extract with DuckDB -> 32 chunks (crc32 of `identificatie` % 32) -> `force_2d`, `EPSG:7415 -> 28992`, `make_valid`, keep polygon parts only, dissolve by `identificatie` |
 | `build_population.py` | CBS squares of one year (resumable pages), `EPSG:4326 -> 28992`, `pop_status` |
 | `build_services.py` | services (hospital, school, grocery, pharmacy, green_space) + green_public; rules in `config/services.yaml` |
-| `build_road_graph.py` | OSM drive graph (and walk, v2) -> GraphML |
+| `build_road_graph.py` | OSM drive graph -> GraphML (walk graph: v2, cancelled) |
 | `build_access.py` | hospital drive time per CBS square |
-| `build_landuse.py` | OSM landuse polygons (v2) |
+| `build_landuse.py` | OSM landuse polygons (Golden Tile only; v2 cancelled) |
 | `build_water.py` | TOP10NL `waterways` / `waterbodies` (resumable pages); `build_water.py waterbodies` builds one layer |
 | `publish_m1.py` | uploads with `lake.publish()` only (ADR-016). Dry run by default; refuses QA not PASS, a `run_mode` that differs from the upload mode, prod without `--confirm-prod`, and a product already uploaded (`--supersedes` for a correction) |
 
@@ -100,9 +100,9 @@ RUN_MODE=prod .venv/bin/python src/m1_vector/publish_m1.py --only waterways --up
 - `config.py` and `fetch_aoi.py` are from the first stage (Utrecht municipality boundary) and are superseded by `build_aoi.py`.
 - The first uploads used a local copy of the longer timeouts (4 MB chunks, 6 retries) that were added to `lake.py` afterwards (Issue #10); the values are identical.
 
-## Not delivered yet (v2, waiting for M0)
+## Not delivered (v2 cancelled by M0, 6 Dec 2026)
 
-- `silver/vector/landuse` prod (Golden Tile built: 39,903 of the 41,955 `other` polygons are `landuse=grass`; own class or `other` to be decided by M0).
+- `silver/vector/landuse` prod (the script works on the Golden Tile: 80,228 polygons, QA PASS; not uploaded).
 - `silver/network/road_graph_walk`.
 - The other 7 `water/*` products.
 
