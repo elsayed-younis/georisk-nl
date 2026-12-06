@@ -153,3 +153,76 @@ Listing check: 12 runs, each with `.tif`, sidecar, `product.json`, `qa_report.js
 ```
 
 Not covered by tests: anything that calls GEE, PDOK, RIVM, CLMS or Azure (verified only by running on the Golden Tile).
+
+
+---
+
+## Prod run (Randstad, 2026-12-05)
+
+Full-Randstad build on the Azure VM (Austria East), published from `dev` to `silver` with `lake.publish`.
+Bbox EPSG:28992: 46230, 407370, 198150, 581520. Mask: `randstad_land` + 500 m. The numbers below come from each
+product's `qa_report.json`. Coverage is the share of AOI pixels with a value.
+
+| Product | Resolution | Type | Value range | Coverage of AOI |
+|---|---|---|---|---|
+| `ndvi` | 10 m | float32 | -0.78 .. 0.96 | 100% |
+| `lst_c` | 30 m (native 100 m) | float32 | -7.13 .. 62.36 C | 99.995% |
+| `canopy_fraction` | 10 m | float32 | 0 .. 1 | 95.38% |
+| `ndsm` | 5 m | float32 | 0 .. 207.08 m | 94.96% |
+| `dtm` (intermediate, also published) | 5 m | float32 | -11.40 .. 69.80 m | 97.37% |
+| `flow_acc` | 5 m | float32 | 25 .. 31,973,800 m2 | 97.37% |
+| `bluespot_depth` | 5 m | float32 | 0 .. 11.53 m | 97.37% |
+| `water_mask` | 10 m | uint8 (NoData 255) | {0, 1} | 100% |
+| `air_no2` | 1000 m | float32 | 4.67 .. 29.66 ug/m3 | 100% |
+| `air_pm25` | 1000 m | float32 | 5.83 .. 14.75 ug/m3 | 100% |
+| `rain_annual_mm` | 9000 m (ADR-018) | float32 | 879.4 .. 1052.0 mm/year | 72.94% |
+| `rain_max_daily_mm` | 9000 m (ADR-018) | float32 | 13.97 .. 18.19 mm | 72.94% |
+| `terrain_rgb` | zoom 8-13 (~11.7 m) | PMTiles, Mapbox terrain-rgb | - | - |
+
+Notes:
+- `lst_c`: 2 pixels below the plausible range ([-10, 70] C) were set to NoData. The maximum (62.36 C) is inside it.
+- `rain_*`: 46 of 170 cells have no value (coastal cells masked as sea in ERA5-Land); approved by M0.
+- `ndsm`: 0.95% of valid pixels were negative before clipping (down to -14.5 m); kept as raw and flagged.
+- `dtm`: 15,200 pixels are below -7 m and were kept as in the source; not verified as real pits or AHN artifacts.
+- `terrain_rgb`: NoData (water gaps, outside the AOI) is written as 0 m. Display only, not for analysis. Published under
+  `tiles/terrain_rgb`.
+- `flow_acc` and `bluespot_depth`: 76 of 76 hydrology tiles succeeded; the 1 ha component filter (ADR-019) was applied.
+
+### Bluespot review on the full Randstad
+
+Checked on an overview (factor 64, 320 m pixels), so indicative only:
+- 97% of pixels are zero; p99 = 0.15 m; p99.9 = 1.0 m.
+- 255 connected components deeper than 0.5 m; the largest is about 20 ha. No sign of polder-wide flooding.
+- At native 5 m, 5,788 pixels are deeper than 5 m (isolated deep pits).
+- Not verified: whether the deepest values (2.7 to 3.6 m and the 11.5 m maximum) are real pits or AHN artifacts.
+  The check was not repeated on the Golden Tile alone.
+- Status in `qa_report.json`: `reviewed with caveats`.
+
+### Not delivered: `imperviousness` (P1)
+
+The CLMS token request returned `403 Forbidden` (an nginx HTML page, not an OAuth error). On 2026-12-06 the
+`land.copernicus.eu` site showed a "Temporary disruption" page, which is the likely cause (not confirmed). M0 approved
+delivering without it: in M3 `imperv_frac` stays NULL with a `missing_reason` (no imputation). If CLMS recovers, the
+product will be built and published as v1.1.
+
+### Published run_ids (silver)
+
+| Product | Path | run_id |
+|---|---|---|
+| `air_no2` | rasters/air_no2 | 20261205T205838358Z-123d |
+| `air_pm25` | rasters/air_pm25 | 20261205T205839453Z-300b |
+| `rain_annual_mm` | rasters/rain_annual_mm | 20261205T205840512Z-1fb0 |
+| `lst_c` | rasters/lst_c | 20261205T205842338Z-d247 |
+| `dtm` | rasters/dtm | 20261205T205900180Z-7ee8 |
+| `terrain_rgb` | tiles/terrain_rgb | 20261205T205941842Z-6748 |
+| `ndsm` | rasters/ndsm | 20261205T205955069Z-d0c3 |
+| `canopy_fraction` | rasters/canopy_fraction | 20261205T210017722Z-72d3 |
+| `ndvi` | rasters/ndvi | 20261205T210024692Z-81db |
+| `rain_max_daily_mm` | rasters/rain_max_daily_mm | 20261205T210036777Z-6620 |
+| `flow_acc` | rasters/flow_acc | 20261205T211349960Z-7a8b |
+| `bluespot_depth` | rasters/bluespot_depth | 20261205T211408178Z-1166 |
+| `water_mask` | rasters/water_mask | 20261205T221551421Z-adfd |
+
+Raw sources were archived to `bronze` (`m2_air`, `m2_rain_annual_mm`, `m2_rain_max_daily_mm`, `m2_lst`, `m2_ahn`,
+`m2_ndvi`, `m2_water_mask`); the run_ids are in `published_run_ids.json` on the VM and in Issue #16.
+
