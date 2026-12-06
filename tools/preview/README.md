@@ -7,14 +7,19 @@ Builds one offline HTML file that shows the M3 terrain and water flow outputs to
 - **Click a place:** the water from there is traced to its outlet, and a side panel shows the cell's full profile: every indicator with its value, its position within the tile, its completeness and its missing_reason.
 - **Ground photo:** PDOK Luchtfoto 2025 (CC BY 4.0) at 3 m as the terrain texture, lit by the relief; the
   `Ground` button switches back to the elevation colours (`--aerial`, desktop default).
-- **Follow the water:** a click on the terrain flies the camera along the traced path to its outlet (`Follow`
-  button, Esc or any drag stops it; off with reduced-motion).
+- **Follow the water:** a click on the terrain, on a cell (H3 view) or on a stream flies the camera along the traced path
+  to its outlet (`Follow` button, 3D on a desktop; Esc or any drag stops it; off with reduced-motion). The side panel sums
+  the residents, buildings and risk classes of the cells the water crosses.
 - **Roofs and spikes:** with `--aerial` each building takes its roof colour from the photo; compact bumps shorter
   than 150 m in every direction are cut from the drawn surface (display only).
 - **Buildings:** 3D BAG footprints (≥ 30 m²) at their real height on the exaggerated ground (`--buildings`, desktop).
-- **Overlays:** outlets, and services (hospitals, pharmacies, schools, groceries).
+- **Overlays:** water flow paths, outlets, 3D buildings and services (hospitals, pharmacies, schools, groceries, green spaces), each a
+  toggle that works on the terrain and on the H3 cells. Services are drawn as icons, the same drawing in the list and on
+  the map (one canvas atlas, no image files); they are sized in metres between 15 and 36 px, so they grow as you zoom in.
+- **Ground and buildings:** on `Ground: elevation` the 3D buildings are hidden, since they bury the relief; `Ground: photo`
+  brings them back. A build without a photo keeps its buildings.
 - **Map furniture:** a legend driven by M4's colour rules, a scale bar, a north arrow, and the sources with their run ids.
-- **Also:** 3D / 2D views, a relief ×1–40 slider, and Save 4K (3840 px PNG). It works on a phone, where the panels become bottom sheets.
+- **Also:** 3D / 2D views and a relief ×1–40 slider. It works on a phone, where the panels become bottom sheets.
 
 This is a check of M3's data, not the product. M5 builds the real app; see `docs/m3_m5_handoff.md`.
 
@@ -112,8 +117,9 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
   three phases at 4K (overview, city orbit, follow flight). `BENCH_UNCAPPED=1` lifts the 60 fps cap. Headless numbers
   are for comparing two builds, not for absolute frame rates.
 - **In a real browser:** open the file with `#fps` for a frame-rate readout.
-- **Idle:** the render loop runs only while something moves (water playing with its overlay on, a follow flight) and
-  the tab is visible. Paused or hidden, nothing is drawn until the camera or a control changes.
+- **Idle:** the render loop runs only while something moves (the water flow overlay is on, or a follow flight) and
+  the tab is visible. With the overlay off or the tab hidden, nothing is drawn until the camera or a control changes.
+  There is no pause button: switching the water flow overlay off is the pause.
 
 ## Filters, analytics and sharing
 
@@ -128,7 +134,7 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
   with `Height: value`, they are the plain columns on the dark backdrop.
 - **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a
   grey ramp get a ramp of their domain instead, with a note in the legend; the embedded data is not changed.
-- **Keys:** `R` reset the camera, `Space` play/pause, `2` / `3` the view, `Esc` close the inspector and stop a flight.
+- **Keys:** `R` reset the camera, `2` / `3` the view, `Esc` close the inspector and stop a flight.
 - **Link:** the view, indicator, 2D/3D and selected cell are kept in the URL hash
   (`#view=hex&ind=flood_domain_score&dim=2d&cell=<h3_id>`). Dev switches stay bare words in front: `#fps`, `#pdb`,
   `#failbld` (forces the buildings decode to fail).

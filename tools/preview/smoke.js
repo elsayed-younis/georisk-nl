@@ -15,8 +15,8 @@ const path = require('path');
     if (init) await ctx.addInitScript(init);
     const p = await ctx.newPage();
     p.errs = [];
-    // handled failures are logged as warnings (deck, buildings, save 4k): on a healthy run they count as errors too
-    p.on('console', m => { if (m.type() === 'error' || (!expectWarn && m.type() === 'warning' && /^(deck|buildings|save 4k)/.test(m.text()))) p.errs.push(m.text().slice(0, 200)); });
+    // handled failures are logged as warnings (deck, buildings): on a healthy run they count as errors too
+    p.on('console', m => { if (m.type() === 'error' || (!expectWarn && m.type() === 'warning' && /^(deck|buildings)/.test(m.text()))) p.errs.push(m.text().slice(0, 200)); });
     p.on('pageerror', e => p.errs.push('pageerror ' + String(e).slice(0, 200)));
     await p.goto(url + hash);
     await p.waitForFunction(() => window.__bldReady !== undefined, null, { timeout: 90000 });
@@ -74,8 +74,7 @@ const path = require('path');
   // render loop
   const idle = async () => { await p.waitForTimeout(700); const a = (await st(p)).drawn; await p.waitForTimeout(2000); const z = await st(p); return { frames: z.drawn - a, running: z.running }; };
   let r = await idle(); ok('playing: frames are drawn', r.running && r.frames > 20, `${r.frames} frames / 2 s`);
-  await p.click('#play'); r = await idle(); ok('paused: loop stopped, nothing drawn', !r.running && r.frames === 0, `${r.frames} frames / 2 s`);
-  await p.click('#play'); r = await idle(); ok('play again: loop back', r.running && r.frames > 20, `${r.frames} frames / 2 s`);
+  ok('no Pause and no Save 4K button', await p.evaluate(() => !document.querySelector('#play') && !document.querySelector('#snap')));
   await p.click('#ovl input[data-o="flow"]'); r = await idle(); ok('water overlay off: loop stopped', !r.running && r.frames === 0, `${r.frames} frames / 2 s`);
   await p.mouse.click(cx, cy + 60); await p.waitForTimeout(400); await p.evaluate(() => { window.__fly.a = null; });
   await p.keyboard.press('Escape'); await p.evaluate(() => { window.__fly.on = false; }); await p.mouse.click(cx, cy + 60); await p.waitForTimeout(400);
@@ -87,20 +86,46 @@ const path = require('path');
   await p.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
   s = await st(p); ok('tab visible: loop back', s.running);
 
-  // Save 4K
-  const cw = () => p.evaluate(() => { const c = window.__deck.getCanvas(); return [c.width, c.clientWidth]; });
-  const [w0, cw0] = await cw();
-  const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 30000 }), p.click('#snap')]);
-  await p.waitForTimeout(800);
-  ok('Save 4K downloads a 3840 px PNG', /georisk_utrecht_3840x\d+\.png/.test(dl.suggestedFilename()), dl.suggestedFilename());
-  ok('Save 4K: resolution restored', (await cw())[0] === w0, `${(await cw())[0]} vs ${w0} (css ${cw0})`);
-  ok('Save 4K: toast "Saved"', /^Saved/.test(await text(p, '#toast')), await text(p, '#toast'));
-  await p.evaluate(() => { window.__tb = HTMLCanvasElement.prototype.toBlob; HTMLCanvasElement.prototype.toBlob = function (cb) { cb(null); }; });
-  await p.click('#snap'); await p.waitForTimeout(1200);
-  ok('Save 4K with a null blob: toast "Export failed"', (await text(p, '#toast')) === 'Export failed', await text(p, '#toast'));
-  ok('Save 4K with a null blob: resolution restored', (await cw())[0] === w0, `${(await cw())[0]} vs ${w0}`);
-  await p.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.__tb; });
-  p.errs = p.errs.filter(e => !/^save 4k Error: the browser returned no image/.test(e));   // the warning this test provoked
+  // header, icons, ground / buildings, water overlay in both views, follow from a cell
+  const ids = () => p.evaluate(() => window.__deck.props.layers.filter(Boolean).map(l => l.id));
+  ok('header names the platform, not only water', /risk and livability/i.test(await text(p, '#title')) && /heat/.test(await text(p, '#lede')) && /air quality/.test(await text(p, '#lede')), await text(p, '#title'));
+  ok('every overlay row has an icon', await p.evaluate(() => [...document.querySelectorAll('#ovl label.chk')].every(l => l.querySelector('svg.ic'))));
+  await p.click('#ovl input[data-s="pharmacy"]'); await p.waitForTimeout(500);
+  const svc = await p.evaluate(() => { const l = window.__deck.props.layers.find(l => l && l.id === 'services'); return l && { type: l.constructor.layerName, n: l.props.data.length, kinds: [...new Set(l.props.data.map(d => d[2]))].sort() }; });
+  ok('services are drawn as icons', !!svc && svc.type === 'IconLayer' && svc.kinds.join() === 'hospital,pharmacy', JSON.stringify(svc));
+  await p.click('#ovl input[data-s="pharmacy"]');
+  const hp = await p.evaluate(() => { const d = window.__deck, l = d.props.layers.find(l => l && l.id === 'services'), vp = d.getViewports()[0], r = d.getCanvas().getBoundingClientRect();
+    for (const s of l.props.data) { const q = vp.project(l.props.getPosition(s)); const x = q[0] + r.left, y = q[1] + r.top;
+      if (x > 420 && x < innerWidth - 120 && y > 120 && y < innerHeight - 160) return [x, y]; } return null; });
+  if (hp) { await p.mouse.move(hp[0] + 1, hp[1] + 1); await p.waitForTimeout(500);
+    ok('a service icon answers the pointer', /Hospital/.test(await text(p, '#tip')), await text(p, '#tip')); await shot(p, 'r_17_icons'); }
+  else ok('a service icon answers the pointer', false, 'no hospital on screen');
+  await p.locator('#map').hover({ position: { x: 5, y: 5 } });
+  if (await p.evaluate(() => getComputedStyle(document.querySelector('#ground')).display !== 'none' && !!window.__bldReady)) {
+    const g0 = await text(p, '#ground');
+    if (!/photo/.test(g0)) { await p.click('#ground'); await p.waitForTimeout(400); }
+    const withB = (await ids()).includes('buildings');
+    await p.click('#ground'); await p.waitForTimeout(500);
+    ok('Ground: elevation hides the 3D buildings', withB && /elevation/.test(await text(p, '#ground')) && !(await ids()).includes('buildings'), (await ids()).join(','));
+    ok('the buildings row says why', await p.evaluate(() => document.querySelector('#ovl input[data-o="bld"]').closest('label').classList.contains('muted')));
+    await shot(p, 'r_18_elevation_no_buildings');
+    await p.click('#ground'); await p.waitForTimeout(500);
+    ok('Ground: photo brings the buildings back', (await ids()).includes('buildings') && await p.evaluate(() => document.querySelector('#ovl input[data-o="bld"]').checked));
+  }
+  for (const view of ['terrain', 'hex']) {
+    await p.click(`#view button[data-v="${view}"]`); await p.waitForTimeout(400);
+    const water = l => l.some(i => /^(streams|hexflow)/.test(i));
+    const on = water(await ids()); await p.click('#ovl input[data-o="flow"]'); await p.waitForTimeout(300);
+    const off = water(await ids()); await p.click('#ovl input[data-o="flow"]'); await p.waitForTimeout(300);
+    ok(`${view}: water flow is an overlay you can switch off and on`, on && !off && water(await ids()), (await ids()).join(','));
+  }
+  await p.click('#dim button[data-v="3d"]'); await p.waitForTimeout(900);
+  const fol = await p.evaluate(() => { window.__fly.on = true; const d = window.__deck, vp = d.getViewports()[0]; const c = vp.unproject([vp.width / 2, vp.height / 2]);
+    window.__drop(c[0], c[1]); return { flying: !!window.__fly.a, info: window.__dropInfo, btn: getComputedStyle(document.querySelector('#follow')).display }; });
+  ok('H3 view: a click on a cell starts the follow flight and fills the path summary', fol.btn !== 'none' && (fol.info.miss || (fol.flying && fol.info.cells > 0)), JSON.stringify(fol));
+  ok('path summary names what it counts', fol.info.miss || /cells the water crosses/.test(await text(p, '#ib')));
+  await shot(p, 'r_19_follow_from_cell');
+  await p.keyboard.press('Escape'); await p.click('#view button[data-v="terrain"]'); await p.click('#reset'); await p.waitForTimeout(1300);
 
   // legend filter + analytics
   await p.click('#view button[data-v="hex"]'); await p.waitForTimeout(600);
@@ -167,11 +192,8 @@ const path = require('path');
   await p.locator('#map').hover(); await p.evaluate(() => document.activeElement && document.activeElement.blur());
   await p.keyboard.press('2'); await p.waitForTimeout(900); ok('key 2 → 2D', (await st(p)).dim === '2d');
   await p.keyboard.press('3'); await p.waitForTimeout(900); ok('key 3 → 3D', (await st(p)).dim === '3d');
-  const run0 = await p.evaluate(() => document.querySelector('#play').textContent);
-  await p.keyboard.press('Space'); await p.waitForTimeout(200);
-  ok('Space toggles play', (await text(p, '#play')) !== run0, `${run0} → ${await text(p, '#play')}`);
-  await p.focus('#play'); await p.keyboard.press('Space'); await p.waitForTimeout(200);
-  ok('Space on a focused button toggles once', (await text(p, '#play')) === run0, await text(p, '#play'));
+  const vSp = (await st(p)).view; await p.keyboard.press('Space'); await p.waitForTimeout(200);
+  ok('Space does nothing (no pause any more)', (await st(p)).running && (await st(p)).view === vSp);
   await p.keyboard.press('r'); await p.waitForTimeout(1300); s = await st(p);
   ok('key R resets the camera', Math.abs(s.zoom - 10.95) < 0.01, s.zoom);
   await p.keyboard.press('Escape'); await p.waitForTimeout(300); s = await st(p);
@@ -197,12 +219,12 @@ const path = require('path');
       await p.waitForTimeout(3500);
       const l = await p.evaluate(() => window.__lod()); ok(name, l[l.length - 1] > 0, l.join('/'));
     };
-    if ((await text(p, '#play')) === 'Pause') await p.click('#play');
+    await p.click('#ovl input[data-o="flow"]');                    // water overlay off: the loop stops, the photo still sharpens
     await sharp('served: full-size photo chunks under the cell film, loop stopped'); await shot(p, 'r_15_film_zoom');
     await p.click('#reset'); await p.waitForTimeout(1300);
     await p.click('#view button[data-v="terrain"]'); await p.waitForTimeout(400);
     await sharp('served: full-size photo chunks on the terrain, loop stopped'); await shot(p, 'r_16_terrain_zoom');
-    await p.click('#reset'); await p.waitForTimeout(1300); await p.click('#view button[data-v="hex"]'); await p.click('#play');
+    await p.click('#reset'); await p.waitForTimeout(1300); await p.click('#view button[data-v="hex"]'); await p.click('#ovl input[data-o="flow"]');
   }
 
   // resize down to a phone and back
@@ -240,7 +262,7 @@ const path = require('path');
   p = await open('', { expectWarn: true, init: () => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; } });
   ok('no WebGL: fallback overlay', await p.evaluate(() => document.querySelector('#glerr').classList.contains('show')) && (await st(p)).gldead);
   await p.click('#view button[data-v="hex"]'); await p.click('#ana'); await p.click('#dim button[data-v="2d"]'); await p.keyboard.press('r');
-  await p.click('#snap'); await p.waitForTimeout(400);
+  await p.waitForTimeout(400);
   ok('no WebGL: controls still work', (await st(p)).view === 'hex' && (await st(p)).dim === '2d' && (await text(p, '#asum')).startsWith('4,116') && /sum|cells/.test(await text(p, '#legend')));
   ok('no WebGL: no console errors', p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
   await shot(p, 'r_10_no_webgl');
@@ -251,7 +273,7 @@ const path = require('path');
   await p.waitForTimeout(1200);
   ok('context lost: overlay shown, loop stopped', await p.evaluate(() => document.querySelector('#glerr').classList.contains('show')) && !(await st(p)).running);
   await p.click('#view button[data-v="hex"]'); await p.waitForTimeout(300);
-  await p.keyboard.press('r'); await p.keyboard.press('2'); await p.click('#snap'); await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(600);
+  await p.keyboard.press('r'); await p.keyboard.press('2'); await p.setViewportSize({ width: 900, height: 700 }); await p.waitForTimeout(600);
   ok('context lost: page alive, keys and buttons harmless, no console errors', (await st(p)).view === 'hex' && (await st(p)).dim === '2d' && p.errs.length === 0, p.errs.slice(0, 3).join(' | '));
   await p.context().close();
 
