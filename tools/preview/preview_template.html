@@ -364,8 +364,11 @@ const unitTxt = k => { const u = unitOf(k); return u === '0..1' ? '%' : u === '0
 const areaKm2 = D.qa.area_km2;
 $('title').textContent = 'Urban risk and livability, cell by cell';
 $('lede').textContent = 'A screening view of flood and drainage, heat, air quality, population, green space and access to healthcare on one H3 grid.';
-$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · AHN 5 m`;
-$('stats').innerHTML = [[fmt(D.qa.km), 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), 'outlets'],
+// CELLFLOW: the lines are cell-to-cell drainage from downstream_h3_id (a whole study area), not the 5 m stream network
+const CELLFLOW = !!(D.flow && D.flow.flow_kind === 'cells');
+const FLOW_NAME = CELLFLOW ? 'Cell-to-cell drainage' : 'Water flow paths';
+$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · ${CELLFLOW ? 'terrain from cell means' : 'AHN 5 m'}`;
+$('stats').innerHTML = [[fmt(D.qa.km), CELLFLOW ? 'km drainage' : 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), CELLFLOW ? 'low points' : 'outlets'],
   [M4 ? fmt(D.hexes.filter(h => h.rc === 'elevated' || h.rc === 'high').length) : '–', 'cells at risk']]
   .map(([n, l]) => `<div><b class="num">${n}</b><span>${l}</span></div>`).join('');
 const DOMAIN_NAMES = {heat: 'Heat', flood: 'Flooding', air: 'Air quality', access: 'Access to care', green: 'Greenery'};
@@ -415,8 +418,8 @@ const svcN = {}; (D.services || []).forEach(s => { svcN[s[2]] = (svcN[s[2]] || 0
 state.svc = new Set(['hospital']);
 const BLD_TITLE = "3D layer: the 3D BAG footprints above the preview's size cut-off that have a height. Master table: n_buildings summed over all cells.";
 $('ovl').innerHTML =
-  `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}Water flow paths</span><em>${fmt(D.qa.km)} km</em></label>` +
-  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>${iconSvg(ICON_EXTRA.outlets)}Outlets</span><em>${D.outlets.length}</em></label>` : '') +
+  `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}${FLOW_NAME}</span><em>${fmt(D.qa.km)} km</em></label>` +
+  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
   (D.bld ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
     `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
   SVC_KEYS.filter(k => svcN[k]).map(k => `<label class="chk"><input type="checkbox" data-s="${k}" ${state.svc.has(k) ? 'checked' : ''}>` +
@@ -426,7 +429,8 @@ $('ovl').innerHTML =
 const NB_TOTAL = D.hexes.some(h => h.nb != null) ? D.hexes.reduce((a, h) => a + (h.nb || 0), 0) : null;
 const src = D.sources || {};
 $('foot').innerHTML =
-  `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>` +
+  (CELLFLOW ? `<p>Screening only. ${D.flow.flow_note} M4 scores are relative within this area.</p>`
+            : `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>`) +
   `<details><summary style="cursor:pointer;color:var(--muted)">Sources and licences</summary><p style="margin-top:6px">Data: AHN (CC0) · BGT/TOP10NL water (CC BY 4.0) · CBS population (CC BY 4.0) · 3D BAG (CC BY 4.0) · OpenStreetMap contributors (ODbL) · Copernicus.${src.aerial ? ' Aerial photo: ' + src.aerial + '.' : ''}` +
   ` Runs: flow paths ${src.flow_paths || '–'} · DTM ${src.dtm || '–'} · waterways ${src.waterways || '–'} · waterbodies ${src.waterbodies || '–'} · M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
 
@@ -1126,10 +1130,11 @@ function missReasons(k) {                          // the most common missing_re
   return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r]) => r).join(' / ');
 }
 function unknownWhy() {                            // what the unknown cells have in common, read from their missing_reason fields
-  const c = {}; let n = 0;
-  D.hexes.forEach((h, i) => { if (rcOf(i) !== 'unknown') return; n++; const seen = new Set();
-    for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); c[r] = (c[r] || 0) + 1; } } });
-  const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
+  const c = {}, all = {}; let n = 0;
+  D.hexes.forEach((h, i) => { const unk = rcOf(i) === 'unknown'; if (unk) n++; const seen = new Set();
+    for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); all[r] = (all[r] || 0) + 1; if (unk) c[r] = (c[r] || 0) + 1; } } });
+  // a reason every cell has (an input missing for the whole run) says nothing about why these cells are unknown
+  const top = Object.entries(c).filter(([r]) => all[r] < D.hexes.length).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
   return {n, text: top.length ? ` Seen in these cells: ${top.join(', ')}.` : ''};
 }
 const UNK = M4 ? unknownWhy() : {n: 0, text: ''};
@@ -1164,7 +1169,7 @@ function renderLegend() {
   const fbar = filterOn() ? `<div class="fbar"><span class="pill">${fmt((mask(), MASKN))} of ${fmt(D.hexes.length)} cells</span>` +
     `<span class="gov" style="margin:0">${filterText()}${state.mode === 'terrain' ? ' (shown on H3 cells)' : ''}</span><button class="lnk" data-clear="1">Clear filter</button></div>` : '';
   $('legend').innerHTML = `<div><span class="t">${labelOf(k)}</span>${u ? `<span class="u">${u}</span>` : ''}</div>${body}${fbar}` +
-    `<div class="foot">${state.ovl.flow ? `<span><i></i>Water flow, width by stream order</span>` : ''}` +
+    `<div class="foot">${state.ovl.flow ? `<span><i></i>${CELLFLOW ? 'Cell-to-cell drainage, width by order' : 'Water flow, width by stream order'}</span>` : ''}` +
     `${state.trace && !state.trace.miss ? `<span><i style="background:#d2b07a"></i>Selected path</span>` : ''}</div>`;
 }
 $('legend').addEventListener('click', ev => {      // the legend is rebuilt on every change, so one listener for all of it
@@ -1182,10 +1187,13 @@ if (window.WebGL2RenderingContext) {
   };
 }
 // the opening view of each mode; Reset, the 2D/3D switch and the first frame all use it
+// The opening view was tuned on the Golden Tile (~25 km across). A larger area opens further out by the same proportion.
+const SPAN_KM = Math.max((D.bounds[2] - D.bounds[0]) * MX, (D.bounds[3] - D.bounds[1]) * MY) / 1000;
+const DZ = Math.max(0, Math.log2(SPAN_KM / 25)), DK = Math.pow(2, DZ);
 const home = (dim = state.dim) => {
   const d3 = dim === '3d';
-  return {longitude: LON0 + (d3 && !NARROW ? -0.005 : 0), latitude: LAT0 - (d3 ? (NARROW ? 0.024 : 0.03) : 0),
-          zoom: d3 ? (NARROW ? 9.25 : 10.95) : (NARROW ? 9.15 : 10.5), pitch: d3 ? 55 : 0, bearing: d3 ? (NARROW ? -8 : -20) : 0};
+  return {longitude: LON0 + (d3 && !NARROW ? -0.005 : 0) * DK, latitude: LAT0 - (d3 ? (NARROW ? 0.024 : 0.03) : 0) * DK,
+          zoom: (d3 ? (NARROW ? 9.25 : 10.95) : (NARROW ? 9.15 : 10.5)) - DZ, pitch: d3 ? 55 : 0, bearing: d3 ? (NARROW ? -8 : -20) : 0};
 };
 function applyKv(kv, live) {                       // shareable state from the hash; unknown or invalid values are ignored
   const okInd = k => k === 'elevation' || (k === 'risk_class' ? !!M4 : !!IND[k]);
@@ -1194,7 +1202,7 @@ function applyKv(kv, live) {                       // shareable state from the h
   if (kv.dim === '2d' || kv.dim === '3d') { if (live) setDim(kv.dim); else state.dim = kv.dim; }
 }
 applyKv(HASH.kv, false);
-let VS = {...home(), maxPitch: 80, minZoom: 8, maxZoom: 16};
+let VS = {...home(), maxPitch: 80, minZoom: DZ ? 9.15 - DZ - 1.2 : 8, maxZoom: 16};
 const lighting = new LightingEffect({
   ambient: new AmbientLight({color: [255, 255, 255], intensity: 1.0}),
   sun: new DirectionalLight({color: [255, 246, 232], intensity: 1.3, direction: [-1, 2, -2.2]})

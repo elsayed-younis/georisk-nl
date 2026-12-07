@@ -55,6 +55,8 @@ def args():
     ap.add_argument("--deck", required=True, help="deck.gl 8.9.36 dist.min.js (npm pack deck.gl@8.9.36)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="Utrecht golden tile")
+    ap.add_argument("--outline", help="polygons of the study area (any CRS) for the outline; default: the Golden Tile cells")
+    ap.add_argument("--dim-outside", action="store_true", help="darken the ground outside the DTM's data (sea, outside the AOI)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
@@ -269,7 +271,9 @@ def main():
 
     # ---- terrain: hole-filled DTM -> EPSG:4326 texture grid ----------------------------------------------------
     with rasterio.open(a.dtm) as src:
-        dem = fill_holes(src.read(1).astype("float32"))
+        raw = src.read(1).astype("float32")
+        no_data = (raw == -9999) | ~np.isfinite(raw)             # before the holes are filled: sea, outside the area
+        dem = fill_holes(raw)
         dem[dem == -9999] = np.nan
         tr, crs, w, h, b = src.transform, src.crs, src.width, src.height, src.bounds
     _, lat_c = pyproj.Transformer.from_crs(crs, 4326, always_xy=True).transform((b.left + b.right) / 2,
@@ -283,6 +287,11 @@ def main():
     d4 = np.full((dh, dw), np.nan, dtype="float32")
     reproject(dem, d4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
               resampling=Resampling.average, src_nodata=np.nan, dst_nodata=np.nan)
+    if a.dim_outside:                                           # keep "no data" as no data: flat and dark, not interpolated
+        out4 = np.zeros((dh, dw), dtype="uint8")
+        reproject(no_data.astype("uint8"), out4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
+                  resampling=Resampling.nearest, dst_nodata=1)
+        d4[out4 == 1] = np.nan
     inside = np.isfinite(d4)
     west, north = dst_tr.c, dst_tr.f
     east, south = west + dw * dst_tr.a, north + dh * dst_tr.e
@@ -321,6 +330,8 @@ def main():
         wm = features.rasterize(((g, 1) for g in wb.geometry if g is not None), out_shape=d4.shape,
                                 transform=dst_tr, fill=0).astype(bool)
         tex[wm] = tex[wm] * 0.35 + np.array([46, 92, 110]) * 0.65
+    if a.dim_outside:                                           # a whole study area: its bounding box is mostly not land
+        tex[~inside] = np.array([17, 22, 24])
     tex = np.clip(tex, 0, 255).astype("uint8")
     tex_a = None
     if a.aerial and not a.tiles_out:
@@ -497,8 +508,14 @@ def main():
     for p in paths:
         p["h"] = seg_cells.get(p["id"], [])
 
-    from src.common.tiles import golden_cells
-    outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
+    if a.outline:                                               # study-area rings, simplified to ~100 m
+        og = gpd.read_parquet(a.outline)
+        land = og.geometry.union_all().simplify(100)
+        rings = gpd.GeoSeries([p.exterior for p in getattr(land, "geoms", [land]) if p.area > 2e5], crs=og.crs).to_crs(4326)
+        outline = [[[round(x, 5), round(y, 5)] for x, y in list(r.coords)[:-1]] for r in rings]
+    else:
+        from src.common.tiles import golden_cells
+        outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
 
     services = []
     if a.services:
@@ -534,6 +551,8 @@ def main():
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
         "bld": bld, "ztop": ztop,
+        # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
+        "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note")},
         "ind": ind, "services": services, "outlets": outlets, "sources": sources,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],

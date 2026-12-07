@@ -107,6 +107,29 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
 
   The server binds to 127.0.0.1 only. Any browser works.
 
+## A whole study area (Randstad)
+
+The Golden Tile preview needs the 5 m DTM and a flow-path run. For the full Randstad neither is practical (the DTM is
+1.6 GB and `gold/hydro/*` does not exist there), so `aoi_run.py` makes the same inputs from two published gold tables:
+
+```bash
+python tools/preview/aoi_run.py --master master_table.parquet --cells h3_cells.parquet --out run_dir \
+    --master-run-id <run_id> --threshold-km2 0.4
+python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_dir --deck dist.min.js \
+    --out georisk_randstad.html --title "Randstad" --livability final_livability_table.parquet \
+    --livability-run-id <run_id> --master-table master_table.parquet --services services.parquet \
+    --outline randstad_land.parquet --dim-outside
+```
+
+- **Terrain:** a 150 m grid where each pixel takes the `dem_mean_m` of its res 9 cell. Good for the overview, not for
+  streets.
+- **Lines:** cell-to-cell drainage from `downstream_h3_id` (a cell drains to its lowest neighbour), drawn where at least
+  `--threshold-km2` drains through. They are short and end at local low points. They are **not** the 5 m stream
+  network, and the page says so in its footer, its legend and its overlay name.
+- **Not in it yet:** buildings, the aerial photo, and the raw layers (waterways, roads, rasters).
+- All 103,065 cells with every M4 indicator are in one file of about 79 MB. In headless Chrome it loads in under 2 s
+  and draws at the 60 fps cap. The opening view scales with the size of the area.
+
 ## Performance
 
 - **Terrain mesh:** adaptive (RTIN) on a 12 m grid of the 5 m DTM: triangles are split only where the surface is more
