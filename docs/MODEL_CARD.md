@@ -21,7 +21,7 @@ SHA-256 against the run manifest.
 | RUN_MODE | Input | Output | Status |
 |---|---|---|---|
 | `sample` | `gold/samples/master/master_table`, run `20261206T004924396Z-89a9` (4116 cells; supersedes `...-0464`) | `gold/samples/risk/final_livability_table` | ready to run (needs `AZURE_SAS_GOLD`) |
-| `prod` | `gold/master/master_table` (full Randstad) | `gold/risk/final_livability_table` | waits for M3 prod (`run_id: null`); upload needs `--confirm-prod` |
+| `prod` | `gold/master/master_table`, run `20261207T002132383Z-38b2` (103,065 cells) | `gold/risk/final_livability_table`, run `20261207T002137946Z-6aaf` | published 7 Dec 2026 (§6b); upload needs `--confirm-prod` |
 
 `RUN_MODE` comes from the shell, then `.env`, default `sample`. Sample and prod use separate local folders
 (`data/m4/` vs `data/m4/prod/`) and separate upload logs, and every script refuses a build made in the other mode.
@@ -154,6 +154,35 @@ livability quantiles of the study area, or narrower fixed bins. v1 keeps the app
   and green indicators are undefined. (Before NDVI moved to Green there were 677.)
 - Correlated pairs (|ρ| ≥ 0.7) and their handling: see §4 decision 4; LST × NDVI (−0.80) and LST × imperviousness
   (0.76) remain across / inside Heat.
+
+## 6b. Randstad prod results (master run `20261207T002132383Z-38b2`, model_version `cad694784ec4468b`)
+
+`gold/risk/final_livability_table` run `20261207T002137946Z-6aaf`: 103,065 res 9 cells (77 res 5 tiles), QA PASS.
+Built on an Azure VM from `dev` (`31a6270`) with `src/m3_fusion/run_pipeline.py`.
+
+| risk_class | cells | share | residents (`pop_total`) |
+|---|---|---|---|
+| low | 3,462 | 3.4 % | 2,932 |
+| moderate | 80,658 | 78.3 % | 7,095,700 |
+| elevated | 9,192 | 8.9 % | 1,422,164 |
+| high | 1 | 0.0 % | 0 |
+| unknown | 9,752 | 9.5 % | 64 |
+
+- **`imperv_frac` is not in this run** (rule 6 of §5): the CLMS download was down, so the indicator is NULL for every
+  cell (`missing_reason_imperv_frac = upstream_clms_outage`). Heat is `lst_mean_c` and `canopy_fraction` at ~0.1 each;
+  `product.json` lists `unavailable_indicators` and `effective_weights`. When M2 delivers the raster, M3 and M4
+  publish new runs with `--supersede`, and scores will move.
+- **`unknown` is almost entirely uninhabited land**: only 11 of the 9,752 cells have any population, 64 residents in
+  total. They lack the access and green indicators (no population, no road within 1 km).
+- **Scaling is on the full Randstad** (p1 / p99): `lst_mean_c` 21.0 – 35.8 °C, `no2_ugm3` 5.5 – 21.8, `pm25_ugm3`
+  6.2 – 10.4, `svc_hospital_m` 1.3 – 45.7 km, `bluespot_max_m` 0 – 3.3 m. Scores are **not comparable** with the Golden
+  Tile run (§6), which is scaled on the tile.
+- Mean completeness: `pop_share_within_15min` 0.37 and `green_m2_per_capita` 0.61 (both undefined without residents),
+  `svc_hospital_m` 0.89, the raster indicators 0.93 – 1.00.
+- Context indicators with known gaps (not scored): `rain_annual_mm` is NULL in 14.1 % of the cells (12,150 of them fully
+  on land; reported to M2), and `mean_height_m` has outliers (one cell at 571 m, 49 above 150 m; reported to M1).
+- On the 4,116 Golden Tile cells the prod master table equals the sample table in most columns (median difference 0);
+  differences are at the tile edge and in hospital distance, where the prod hospital rules are stricter.
 
 ## 7. Missing data and M3 dependencies
 
