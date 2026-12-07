@@ -363,6 +363,7 @@ const unitTxt = k => { const u = unitOf(k); return u === '0..1' ? '%' : u === '0
 // ---- static text ----------------------------------------------------------------------------------------------------
 const areaKm2 = D.qa.area_km2;
 $('title').textContent = 'Urban risk and livability, cell by cell';
+document.title = `GeoRisk NL · ${D.title}`;
 $('lede').textContent = 'A screening view of flood and drainage, heat, air quality, population, green space and access to healthcare on one H3 grid.';
 // CELLFLOW: the lines are cell-to-cell drainage from downstream_h3_id (a whole study area), not the 5 m stream network
 const CELLFLOW = !!(D.flow && D.flow.flow_kind === 'cells');
@@ -694,7 +695,7 @@ function layers() {
       getColor: [236, 235, 231, 40], getWidth: 1, widthUnits: 'pixels'}));
   }
   if (CHK && state.ovl.ways && VS.zoom >= CH_ZOOM.w - 0.5) for (const [f, c] of CHW) if (c.d)
-    L.push(keep('ways-' + f, [c.d.k, e, state.dim, state.mode, U], () => new PathLayer({
+    L.push(keep('ways-' + f, [c.d.k, state.dim, state.mode, U], () => new PathLayer({
       id: 'ways-' + f, data: waysData(c.d), _pathType: 'open', getColor: [126, 196, 232, 170], getWidth: 1.4, widthUnits: 'pixels',
       widthMinPixels: 0.8, parameters: U ? ADD_TOP : {depthTest: true, depthMask: false}})));
   const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
@@ -1550,8 +1551,17 @@ $('hexop').addEventListener('input', () => {
   syncUI(); draw(); lodSoon();
 });
 $('dim').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setDim(b.dataset.v); });
-$('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; draw(); });
-$('ex').addEventListener('change', placeBuildings);
+// Relief: the terrain rescales in the shader at once; buildings and waterways carry their height in their vertices, so they
+// are placed again while the slider moves (at most every 110 ms, and once more when it stops). Before, they were placed
+// only on release, and sank into the ground or hung above it during the drag.
+let placeT = 0, placeLast = 0;
+function placeSoon() {
+  const wait = Math.max(0, 110 - (performance.now() - placeLast));
+  clearTimeout(placeT);
+  placeT = setTimeout(() => { placeLast = performance.now(); placeBuildings(); }, wait);
+}
+$('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; draw(); placeSoon(); });
+$('ex').addEventListener('change', () => { clearTimeout(placeT); placeLast = performance.now(); placeBuildings(); });
 $('ground').addEventListener('click', () => { state.ground = state.ground === 'photo' ? 'relief' : 'photo'; refresh(); });
 $('extrude').addEventListener('click', () => { state.extrude = state.extrude === 'value' ? 'terrain' : 'value'; refresh(); });
 $('follow').addEventListener('click', () => { FLY.on = !FLY.on; if (!FLY.on) stopFly(); syncUI(); });
