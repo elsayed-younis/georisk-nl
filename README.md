@@ -1,297 +1,281 @@
+
 # 🌍 GeoRisk-NL
 
-## Start Here — Team Navigation (Active Branch: `dev`)
 
-Every engineer works on a personal `feature/mX-...` branch and opens Pull Requests to **`dev`** (`main` is reserved for verified releases by M0).
 
-| Role | Read First (In Order) | Code Folder |
-| --- | --- | --- |
-| **All Engineers** | `docs/WORKFLOW.md` · `docs/CHARTERS.md` · `docs/SCHEMA.md` (v1.1) · `docs/ATTRIBUTIONS.md` | `src/common/` (read-only) |
-| **M1 (Vector & Networks)** | `docs/WORKFLOW.md` (§4 M1) · `docs/SCHEMA.md` (§1) · `config/aoi.yaml` · `config/golden_tile.yaml` | `src/m1_vector/` |
-| **M2 (Rasters & RS)** | `docs/WORKFLOW.md` (§4 M2) · `docs/SCHEMA.md` (§2) · `docs/ADRs/ADR-018.md` & `ADR-019.md` | `src/m2_raster/` |
-| **M3 (H3 Fusion)** | `docs/WORKFLOW.md` (§4 M3) · `docs/SCHEMA.md` (§3) · `config/randstad_tiles.yaml` | `src/m3_fusion/` |
-| **M4 (Risk & Scoring)** | `docs/WORKFLOW.md` (§4 M4) · `docs/SCHEMA.md` (§4) · `docs/ADRs/ADR-013.md` & `ADR-014.md` | `src/m4_risk/` |
-| **M5 (Delivery & UI)** | `docs/M5_DELIVERY.md` · `docs/WORKFLOW.md` (§4 M5) · `docs/SCHEMA.md` (§5) | `src/m5_serving/` |
+### *Which neighborhoods in the Netherlands face the most overlapping environmental risks?*
 
----
 
-### *Which neighborhoods in the Netherlands face the most environmental risks?*
 
-> An open-source platform that maps **environmental hazards**, **population exposure**, and **service access** across the Randstad region — built with transparency and reproducibility as core principles.
+> An end-to-end, reproducible spatial data engineering & multi-hazard screening platform mapping **environmental hazards**, **population exposure**, and **service accessibility** across the **Randstad region (Netherlands)** on an H3 hexagonal grid.
 
-[![Status](https://img.shields.io/badge/status-active%20development-yellow)]()
-[![Region](https://img.shields.io/badge/region-Randstad%20🇳🇱-orange)]()
+
+
+[![Status](https://img.shields.io/badge/status-production%20ready-brightgreen)]()
+
+[![Live 3D Explorer](https://img.shields.io/badge/Live%203D%20Dashboard-Vercel-000000?logo=vercel)](https://georisk-randstad-preview.vercel.app/#view=terrain&ind=risk_class&dim=3d)
+
+[![Region](https://img.shields.io/badge/region-Randstad%20NL-orange)]()
+
 [![Architecture](https://img.shields.io/badge/architecture-Medallion%20%2B%20H3-blue)]()
+
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue)]()
-[![License](https://img.shields.io/badge/license-MIT-green)]()
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+
 
 ---
+
+
+
+## 🌐 Live Interactive 3D Explorer
+
+
+
+👉 **[Launch GeoRisk-NL 3D Randstad Explorer](https://georisk-randstad-preview.vercel.app/#view=terrain&ind=risk_class&dim=3d)**
+
+
+
+> ⏳ **Initial Load Note (~45–60 seconds):** This static WebGL explorer streams the full **Randstad production dataset** (**103,065 H3 Res-9 cells**, 3D terrain relief, multi-domain risk scores, aerial imagery overlays, and the Golden Tile 5 m hydrological flow network) directly in the browser with zero server-side sampling. Please allow ~1 minute on first load; all filtering, layer toggles, and 3D navigation run smoothly afterward.
+
+
+
+---
+
+
 
 ## ⚡ TL;DR
 
+
+
 | Question | Answer |
+
 |---|---|
-| **What?** | A data platform mapping environmental risks across 4 Dutch provinces |
-| **Why?** | To help decision-makers see where risks overlap with vulnerable populations |
-| **Where?** | Randstad: Noord-Holland, Zuid-Holland, Utrecht, Flevoland |
-| **How?** | By combining satellite imagery, government data, and population stats on a hexagonal grid |
-| **Is it a prediction?** | ❌ No — it's a **screening tool**, not a forecast |
+
+| **What?** | Multi-hazard environmental risk & livability screening platform across 4 Dutch provinces |
+
+| **Why?** | Identify where heat, flood exposure, air pollution, and service gaps overlap with resident populations |
+
+| **Where?** | Randstad: **Noord-Holland, Zuid-Holland, Utrecht, Flevoland** (`8,850.3 km²` land only) |
+
+| **How?** | Cloud-automated Medallion Lakehouse on Azure + native-resolution rasters/vectors fused onto **H3 Resolution 9** |
+
+| **Is it a forecast?** | ❌ No — it is a **transparent screening tool**, not an operational disaster forecast |
+
+
 
 ---
 
-## 🤔 The Problem We're Solving
 
-The Randstad is home to **8.6 million people** living in a dense, complex environment. Decision-makers face questions like:
 
-> *"Where are residents most exposed to heat, flooding, and poor air quality — while also lacking access to healthcare and green spaces?"*
+## 🗺️ Study Area & Delivered Production Scale
 
-Today, this data exists in **dozens of disconnected sources**: satellite imagery, government registries, sensor networks. No single view exists.
 
-```
-🏭 Pollution data     →   RIVM
-🌡️ Heat data          →   KNMI / Sentinel
-🏠 Building data      →   BAG / Kadaster
-👥 Population data    →   CBS
-🌳 Green space        →   BGT
-💧 Water risk         →   AHN
-🏥 Services           →   OpenStreetMap
-```
 
-**Result:** Analysts spend 80% of their time gathering data and 20% analyzing it. Insights stay fragmented.
+| Metric | Verified Production Value |
 
----
-
-## 💡 Our Approach
-
-We built a **transparent pipeline** that:
-
-1. 📥 **Collects** data from authoritative Dutch sources
-2. 🔍 **Validates** every dataset with documented quality checks
-3. 🧩 **Integrates** everything onto a common hexagonal grid (H3)
-4. 📊 **Produces** comparable indicators — no hidden assumptions
-5. 🌐 **Publishes** results that anyone can verify and reproduce
-
-### 🔑 Core Principles
-
-> ✨ **Every number on our map can be traced back to its source**
->
-> 🚫 **We never silently convert missing data to zero**
->
-> 🎨 **We don't decide "good" vs "bad" — we let the data speak, and let analysts interpret**
->
-> 📏 **We preserve the original resolution of every dataset — no forced averaging**
->
-> 🗂️ **Raw data is never overwritten — every version is preserved**
-
----
-
-## 🗺️ Where We Work
-
-```
-         🌊 North Sea
-              │
-    ┌─────────┴──────────┐
-    │  NOORD-HOLLAND     │  🏙️ Amsterdam, Haarlem
-    ├────────────────────┤
-    │  FLEVOLAND         │  🏙️ Almere, Lelystad
-    ├────────────────────┤
-    │  UTRECHT           │  🏙️ Utrecht, Amersfoort
-    ├────────────────────┤
-    │  ZUID-HOLLAND      │  🏙️ Rotterdam, The Hague
-    └────────────────────┘
-```
-
-| Statistic | Value |
 |---|---|
-| 📏 **Area** | 8,850 km² (land only) |
-| 👥 **Population** | ~8.6 million |
-| 🏠 **Buildings** | ~3.5 million |
-| 🎯 **Analysis grid** | ~95,000 hexagonal cells (H3 Res 9) |
+
+| 📏 **Land Area (AOI)** | **8,850.3 km²** (`EPSG:28992`, 4 provinces, land-only) |
+
+| 👥 **Population Covered** | **8,537,225 residents** across `139,003` CBS 100 m squares |
+
+| 🏠 **3D Buildings** | **4,297,918 buildings** (`3D BAG LoD 1.3`, real `height_m`) |
+
+| 🎯 **H3 Analysis Grid** | **103,065 H3 Res-9 cells** across **77 Res-5 processing tiles** |
+
+| 💧 **Water Network** | **69,711 km** waterways (`737,076` lines) + `1,361 km²` waterbodies (`TOP10NL`) |
+
+| 🌳 **Public Green Space** | **960.31 km²** planar-partitioned (`0` geometric overlaps) |
+
+| 🛣️ **Drive Network** | **292,349 nodes** & **688,776 edges** (`88.8%` population within 15 min of 49 emergency hospitals) |
+
+
 
 ---
 
-## 🏗️ How It Works
 
-```
-   📥 SOURCES              🔧 PROCESSING             🎯 OUTPUTS
-   ──────────              ──────────────            ──────────
-   
-   Satellites ─┐           ┌─ Vector Pipeline ─┐
-   Government ─┤           │  (buildings,      │
-   Surveys ────┼──→ 🥉 ──→ │   roads, people)  │──→ 🥇 ──→ 🗺️ Interactive Map
-   Sensors ────┤  BRONZE   │                   │  GOLD     📊 Dashboards
-   OSM ────────┘           └───────────────────┘           📈 Research APIs
-                                   ↑
-   Satellites ─┐           ┌─ Raster Pipeline ─┐
-   AHN/Lidar ──┼──→ 🥈 ──→ │  (vegetation,     │
-   Climate ────┘  SILVER   │   heat, terrain)  │
-                            └───────────────────┘
-```
 
-### The Medallion Architecture
+## 🏗️ Architecture — Automated Cloud Medallion Lakehouse
 
-| Layer | Purpose | Example |
+
+
+    📥 AUTHORITATIVE APIS      🔧 CLOUD VM PIPELINES (AZURE)       🎯 GOLD & SERVING
+
+    ─────────────────────      ─────────────────────────────       ─────────────────
+
+    3D BAG · CBS · OSM   ──┐   ┌─ M1: Vector & Networks ──┐
+
+    PDOK TOP10NL         ──┼──▶│   8 published Silver     │───┐
+
+                           │   └──────────────────────────┘   │
+
+                           │   ┌─ M2: Rasters & Hydro ────┐   ├──▶ 🥇 GOLD (103,065 H3)
+
+    AHN5 · GEE (S2/L8)   ──┼──▶│  13 published COGs &     │───┤     • master_table (71 cols)
+
+    RIVM · ERA5 · CLMS   ──┘   │     terrain_rgb.pmtiles  │   │     • final_livability (56 cols)
+
+         🥉 BRONZE             └──────────────────────────┘   │     • hydro flow_paths (5 m)
+
+       (Raw Immutable)                 🥈 SILVER              │             │
+
+                               (EPSG:28992 · QA PASS)         │             ▼
+
+                                                              └──▶ 🌐 3D WebGL · PostGIS · FastAPI · Power BI
+
+
+
+### 🔑 Core Engineering Principles
+
+* **Full Provenance & Immutability:** Azure SAS write-once tokens (`racwl` — no Delete), `SHA-256` manifests (`_manifest.json`), and `--supersede` lineage tracking.
+
+* **Strict Missing-Data Integrity (`NULL ≠ 0`):** Suppressed CBS cells (`-99997`), raster `NoData` (`-9999`), and external outages (Copernicus CLMS 403 flagged `upstream_clms_outage`) are never silently filled with zeros.
+
+* **Native Resolution Preserved:** Every raster stays at its native resolution (`5 m` AHN/hydrology, `10 m` NDVI/canopy, `30 m` LST, `1 km` RIVM air, `9 km` ERA5-Land rain) and is fused cleanly onto H3 Res-9 via coverage-weighted zonal statistics.
+
+* **Deterministic Cross-Platform Geometry:** Reprojection-safe union in `EPSG:28992` guarantees identical H3 cell universes (`103,065` cells / `77` tiles) across Linux and macOS, backed by `164+` automated `pytest` checks.
+
+
+
+---
+
+
+
+## 📊 Risk Domains & Delivered Scope
+
+
+
+| Domain | Indicators | Source & Resolution |
+
 |---|---|---|
-| 🥉 **Bronze** | Raw source data, never modified | Original satellite image |
-| 🥈 **Silver** | Cleaned & validated | Cloud-masked NDVI |
-| 🥇 **Gold** | Integrated & analyzed | Risk score per hex cell |
+
+| 🌊 **Flood & Hydrology** | `bluespot_max_m`, `bluespot_mean_m`, `flow_acc_p90`, 5 m D8 `flow_paths` & `outlets` | AHN5 DTM (`5 m`), TOP10NL (`waterdeel`), ERA5-Land (`9 km`) |
+
+| 🌡️ **Urban Heat** | `lst_mean_c`, `canopy_fraction` *(+ `imperv_frac` flagged `upstream_clms_outage`)* | Landsat/Sentinel-2 via GEE (`30 m`), AHN nDSM (`10 m`), CLMS (`10 m`) |
+
+| 🏭 **Air Quality** | `no2_ugm3`, `pm25_ugm3` | RIVM GCN (`1 km`) |
+
+| 🌳 **Green Space** | `ndvi_mean`, `green_m2_per_capita` (k=1 ring, overlap-free) | Sentinel-2 (`10 m`), OpenStreetMap |
+
+| 🏥 **Service Access** | `svc_hospital_m`, `pop_share_within_15min` (Dijkstra drive time) | OpenStreetMap (`49` vetted emergency hospitals), CBS (`100 m`) |
+
+| 🏘️ **Urban Context** | `pop_total`, `n_buildings`, `mean_height_m`, `built_ratio`, `dem_mean_m`, `downstream_h3_id` | CBS 2024 (`100 m`), 3D BAG LoD 1.3, AHN5 DTM |
+
+
+
+> **Full Randstad Classification (`model_version: cad694784ec4468b`):** `3,462` Low · `80,658` Moderate (`7.10M` residents) · `9,192` Elevated (`1.42M` residents) · `1` High · `9,752` Unknown (coastal/unpopulated fringes holding only `64` residents in total).
+
+
 
 ---
 
-## 📊 What We Measure
 
-We produce **screening indicators** — transparent metrics that highlight where multiple risks may overlap.
 
-| Category | Example Indicators | Source |
-|---|---|---|
-| 🌡️ **Heat** | Land surface temperature, urban heat islands | Sentinel-2, Landsat |
-| 💧 **Water** | Terrain-based flood screening | AHN, RIVM |
-| 🌳 **Green space** | Vegetation cover, canopy height, park access | Sentinel-2, BGT, OSM |
-| 🏭 **Air quality** | NO₂, PM2.5 exposure | RIVM GCN |
-| 👥 **Vulnerability** | Population density, age distribution | CBS |
-| 🏥 **Access** | Distance to hospitals, schools, grocery | OSM |
-| 🏠 **Built environment** | Building density, impervious surfaces | BAG, BGT |
+## 📦 Repository Structure & Modules
 
-> ⚠️ **Important:** These are *screening indicators*, not predictions. We flag areas that deserve attention — we don't forecast disasters.
 
----
 
-## 🔬 What Makes Us Different
+| Module | Scope | Code Folder | Key Docs |
 
-| Traditional Approach | GeoRisk-NL |
-|---|---|
-| ❌ Hidden data transformations | ✅ Every step documented and versioned |
-| ❌ "Missing data" silently becomes zero | ✅ Missing stays missing — transparently flagged |
-| ❌ One-size-fits-all color schemes | ✅ Analysts define interpretation per indicator |
-| ❌ Proprietary models, closed code | ✅ Open-source, fully reproducible |
-| ❌ Forced 10m resolution for everything | ✅ Each dataset keeps its native resolution |
-| ❌ Single monolithic pipeline | ✅ Independent modules (M1–M5) with clear contracts |
+|---|---|---|---|
+
+| **M0 — Architecture & Governance** | Contracts, ADRs (`001–020`), Azure Lakehouse, `release.json` | `src/common/` · `config/` | [`SCHEMA.md`](docs/SCHEMA.md) · [`WORKFLOW.md`](docs/WORKFLOW.md) |
+
+| **M1 — Vector & Networks** | 8 published Silver layers (3D BAG, CBS, OSM, TOP10NL) | `src/m1_vector/` | [`m1_layers.md`](docs/m1_layers.md) |
+
+| **M2 — Rasters & Hydrology** | 13 published COG / PMTiles assets (AHN, GEE, RIVM, ERA5) | `src/m2_raster/` | [`m2_layers.md`](docs/m2_layers.md) · [`m2_prod_design.md`](docs/m2_prod_design.md) |
+
+| **M3 — H3 Spatial Fusion** | `103,065`-cell master table + 5 m burned D8 flow routing | `src/m3_fusion/` | [`m3_fusion.md`](docs/m3_fusion.md) · [`ADR-020.md`](docs/ADRs/ADR-020.md) |
+
+| **M4 — Risk & Livability Scoring** | Multi-domain normalization, completeness gate, model card | `src/m4_risk/` | [`MODEL_CARD.md`](docs/MODEL_CARD.md) · [`m4_m5_handoff.md`](docs/m4_m5_handoff.md) |
+
+| **M5 — Serving, API & Dashboards** | PostGIS + FastAPI + PMTiles + Power BI (`GeoRisk_Pro.end.pbix`) + 3D Explorer | `src/m5_serving/` · `src/m5_api/` · `src/m5_dashboard/` · `tools/preview/` | [`M5_DELIVERY.md`](docs/M5_DELIVERY.md) · [`m5_golden_tile_validation.md`](docs/m5_golden_tile_validation.md) |
+
+
 
 ---
 
-## 👥 The Team
 
-| Role | Responsibility |
-|---|---|
-| 🏛️ **M0 — Tech Lead** | Architecture, contracts, governance |
-| 🗺️ **M1 — Vector Engineer** | Buildings, roads, population data |
-| 🛰️ **M2 — Raster Engineer** | Satellite imagery, elevation models |
-| 🧩 **M3 — Integration Engineer** | H3 spatial grid, data fusion |
-| 📊 **M4 — Analytical Engineer** | Indicators, scoring methodology |
-| 🌐 **M5 — Delivery Engineer** | APIs, maps, dashboards |
 
-Each engineer works independently with strict **data contracts** — ensuring compatibility without tight coupling.
+## 🚀 Getting Started (Reproducibility)
 
----
 
-## 🚀 For Engineers: Getting Started
 
-<details>
-<summary><b>👨‍💻 Click to expand technical setup instructions</b></summary>
+    git clone https://github.com/elsayed-younis/georisk-nl.git
 
-### Prerequisites
-- Python 3.11+
-- Git
-- Docker (optional, for PostGIS)
-- Azure SAS tokens (distributed privately by M0)
+    cd georisk-nl
 
-### Quick Start
+    cp .env.example .env
 
-```bash
-# Clone the repo
-git clone https://github.com/elsayed-younis/georisk-nl.git
-cd georisk-nl
 
-# Create your feature branch
-git checkout -b feature/m1-vector
 
-# Set up your environment
-cp .env.example .env
-# Add your SAS tokens to .env
+    # Install core & fusion dependencies
 
-# Install dependencies
-pip install -r infrastructure/requirements.in
+    pip install -r infrastructure/requirements.in
 
-# Read your charter
-cat docs/CHARTERS.md
-```
+    pip install -r infrastructure/requirements-m3.txt
 
-📖 **Full technical documentation:**
-- [Architecture](docs/ARCHITECTURE.md)
-- [Data Contracts](docs/SCHEMA.md)
-- [Team Charters](docs/CHARTERS.md)
-- [Design Decisions (ADRs)](docs/ADRs/)
-- [Data Attributions](docs/ATTRIBUTIONS.md)
 
-</details>
+
+    # Run automated offline verification suite
+
+    pytest tests/test_m1_*.py tests/test_m3_*.py tests/test_m4_*.py
+
+
+
+    # Launch M5 Serving Stack (PostGIS + FastAPI + HTML Dashboard)
+
+    docker compose up -d --build
+
+
+
+*Pinned release artifacts are tracked in [`release.json`](release.json).*
+
+
 
 ---
 
-## 🤝 Contributing
 
-We welcome contributions! Here's how:
 
-1. 📖 Read our [Architecture docs](docs/ARCHITECTURE.md)
-2. 🔍 Check [open issues](../../issues)
-3. 🌱 Start with a `good first issue`
-4. 🍴 Fork, branch, and PR to `dev`
-5. ✅ Wait for M0 review
+## 📜 Data Sources & Licenses
 
----
 
-## 📜 Data Sources & Attribution
-
-We use **open, authoritative Dutch data**:
 
 | Source | Publisher | License |
-|---|---|---|
-| 3D BAG | TU Delft / Kadaster | CC BY 4.0 |
-| CBS Population | CBS | CC BY 4.0 |
-| PDOK Boundaries | Kadaster | CC BY 4.0 |
-| BGT | Kadaster | CC BY 4.0 |
-| AHN DTM | Rijkswaterstaat | CC BY 4.0 |
-| Sentinel-2 | ESA | Free & Open |
-| OpenStreetMap | OSM contributors | ODbL 1.0 |
-| RIVM (air, noise) | RIVM | CC BY 4.0 |
-| KNMI | KNMI | CC BY 4.0 |
 
-Full attribution: [ATTRIBUTIONS.md](docs/ATTRIBUTIONS.md)
+|---|---|---|
+
+| 3D BAG (LoD 1.3) | TU Delft / Kadaster | CC BY 4.0 |
+
+| Vierkantstatistieken 100 m & Wijken en Buurten | CBS (via PDOK) | CC BY 4.0 |
+
+| Bestuurlijke Gebieden & BRT TOP10NL | Kadaster (PDOK) | CC BY 4.0 |
+
+| AHN5 (DTM / DSM) | Rijkswaterstaat / Het Waterschapshuis | CC0 / CC BY 4.0 |
+
+| Sentinel-2 & Landsat 8/9 | ESA / USGS (via Google Earth Engine) | Free & Open |
+
+| ERA5-Land Climate Reanalysis | ECMWF / Copernicus CDS | Copernicus License |
+
+| RIVM GCN Air Quality (`NO₂`, `PM2.5`) | RIVM | CC BY 4.0 |
+
+| OpenStreetMap (Services, Green, Roads) | OSM Contributors | ODbL 1.0 |
+
+| Copernicus HRL Imperviousness | EEA / CLMS *(flagged `upstream_clms_outage`)* | Copernicus License |
+
+
+
+Full attribution details: [`docs/ATTRIBUTIONS.md`](docs/ATTRIBUTIONS.md)
+
+
 
 ---
+
+
 
 ## ⚠️ Disclaimer
 
-> **This platform produces *screening indicators*, not authoritative predictions.**
->
-> - 🌊 Water-related outputs are terrain-based screening, **not** flood forecasts
-> - 👥 Population × hazard products are comparison indices, **not** counts of affected individuals
-> - 🎨 Color schemes reflect analyst-defined interpretations, not universal "good/bad" judgments
->
-> **A complete map is not necessarily a correct map.** Always interpret indicators alongside their units, coverage, completeness, and documented limitations.
+This platform produces **screening indicators**, not operational flood or disaster forecasts. Hydrological paths model gravity flow over the AHN terrain with burned TOP10NL waterways and do not simulate polder pumping stations, weirs, or urban sewer networks. Always interpret scores alongside their units, completeness flags, and [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
 
----
-
-## 📞 Contact
-
-**Project Lead:** M0 (Tech Lead)
-**GitHub:** [@elsayed-younis](https://github.com/elsayed-younis)
-
-- 💬 **Technical questions** → Open an [Issue](../../issues)
-- 🔐 **Security issues** → Email privately (see SECURITY.md)
-- 📧 **Data/access requests** → DM M0
-
----
-
-<div align="center">
-
-**Built with 🧡 for transparent, reproducible geospatial analysis**
-
-*If this project helped you, please ⭐ the repo!*
-
-</div>
-
----
-
-## 🚀 M5 Delivery Architecture
-M5 converts Gold into live products (PostGIS + FastAPI + MapLibre + Power BI + HTML Demo).
-**No fake data:** every value traces to a real Gold product.
