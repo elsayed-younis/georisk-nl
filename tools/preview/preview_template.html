@@ -257,7 +257,7 @@
 <script>
 const D = /*__DATA__*/null;
 const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, ScatterplotLayer, LightingEffect, AmbientLight,
-       DirectionalLight, LinearInterpolator, WebMercatorViewport, IconLayer} = deck;
+       DirectionalLight, LinearInterpolator, WebMercatorViewport, IconLayer, COORDINATE_SYSTEM} = deck;
 const [W, S, E, N] = D.bounds;
 const M4 = D.m4, IND = D.ind || {};
 // The hash carries dev switches as bare words (#fps: frame-rate readout, #pdb: old drawing-buffer mode,
@@ -449,7 +449,23 @@ const pathZ = p => { const e = ex(), l = lift(); return p.map(([x, y, z]) => [x,
 const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false}, ADD_Z = ADD, ADD_TOP = {...ADD, depthTest: false};
 const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
 const LON0 = (W + E) / 2, LAT0 = (S + N) / 2;
-const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
+const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 111320;      // metres per degree at the centre: for distances only
+// ---- where a lon/lat goes in the mesh layers (terrain, photo, buildings) ---------------------------------------------
+// The meshes are METER_OFFSETS around [LON0, LAT0]. deck turns such an offset into Web Mercator units as
+//   offset * (unitsPerMeter + unitsPerMeter2 * offset.y)        (scales of the origin; the same for every camera)
+// toMesh() inverts exactly that, so each vertex lands on the true Web Mercator position of its lon/lat, like the lines,
+// cells and icons, which deck places from lon/lat itself. Before, vertices were (lon - LON0) * MX, (lat - LAT0) * MY on a
+// mesh hung on one lon/lat point: deck scaled it by the latitude the camera looked at, and over 170 km the ground, photo
+// and buildings slid hundreds of metres against the lines as the view moved north or south.
+const VP0 = new WebMercatorViewport({longitude: LON0, latitude: LAT0, zoom: 0, width: 1, height: 1});
+const DSC = VP0.getDistanceScales([LON0, LAT0]), C0 = VP0.projectFlat([LON0, LAT0]);
+const [UX, UY] = DSC.unitsPerMeter, [UX2, UY2] = DSC.unitsPerMeter2;
+function toMesh(lon, lat) {
+  const c = VP0.projectFlat([lon, lat]), cx = c[0] - C0[0], cy = c[1] - C0[1];
+  const y = Math.abs(UY2) < 1e-30 ? cy / UY : (-UY + Math.sqrt(UY * UY + 4 * UY2 * cy)) / (2 * UY2);
+  return [cx / (UX + UX2 * y), y];
+}
+const MESH_AT = {coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS, coordinateOrigin: [LON0, LAT0, 0]};
 const BASE = D.zmin - 18;
 const HEXC = D.hexes.map(h => { let x = 0, y = 0; h.poly.forEach(([a, b]) => { x += a; y += b; }); return [x / h.poly.length, y / h.poly.length]; });
 // Below 100 % opacity the cells become a film laid over the real ground (photo, relief, buildings) at each cell's
@@ -539,7 +555,8 @@ const MESH = (() => {
   const lonAt = c => w0 + (e0 - w0) * c / M, latAt = r => n0 - (n0 - s0) * r / M;
   for (let i = 0; i < nTop; i++) {
     const k = vx[i], r = (k / GS) | 0, c = k - r * GS, lon = lonAt(c), lat = latAt(r);
-    pos[i * 3] = (lon - LON0) * MX; pos[i * 3 + 1] = (lat - LAT0) * MY; pos[i * 3 + 2] = t[k];
+    const xy = toMesh(lon, lat);
+    pos[i * 3] = xy[0]; pos[i * 3 + 1] = xy[1]; pos[i * 3 + 2] = t[k];
     uv[i * 2] = (lon - W) / (E - W); uv[i * 2 + 1] = (N - lat) / (N - S) * D.texRows / (D.texRows + 2);
     const cl = Math.max(c - 2, 0), cr = Math.min(c + 2, M), ru = Math.max(r - 2, 0), rd = Math.min(r + 2, M);
     const nx = -(t[r * GS + cr] - t[r * GS + cl]) / ((cr - cl) * dx), ny = (t[ru * GS + c] - t[rd * GS + c]) / ((rd - ru) * dy);
@@ -547,7 +564,7 @@ const MESH = (() => {
     nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = 1 / l;
   }
   ring.forEach((k, j) => {
-    const r = (k / GS) | 0, c = k - r * GS, x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY;
+    const r = (k / GS) | 0, c = k - r * GS, [x, y] = toMesh(lonAt(c), latAt(r));
     const nx = c === 0 ? -1 : c === M ? 1 : 0, ny = r === 0 ? 1 : r === M ? -1 : 0, l = Math.hypot(nx, ny) || 1;
     for (const [q, zz] of [[0, t[k]], [1, BASE]]) {
       const i = nTop + j * 2 + q;
@@ -591,7 +608,7 @@ const MESH = (() => {
   return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
           indices: {value: idx, size: 1}};
 })();
-const TERRAIN = [{p: [LON0, LAT0, 0]}];
+const TERRAIN = [{p: [0, 0, 0]}];                  // one instance at the origin of MESH_AT
 
 // ---- layers ---------------------------------------------------------------------------------------------------------
 // Layers whose inputs did not change are handed back as the same instance, so deck skips them; only the moving
@@ -661,24 +678,25 @@ function layers() {
     const TMAT = {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]};
     if (TL && state.ground === 'photo') {
       TCH.forEach((c, i) => L.push(keep('terrain-' + i, [e, c.lod], () => new SimpleMeshLayer({
-        id: 'terrain-' + i, data: TERRAIN, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+        id: 'terrain-' + i, data: TERRAIN, ...MESH_AT, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
         getColor: c.img ? [255, 255, 255] : [62, 76, 62], material: TMAT,
         textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))));
-      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, mesh: TWALL, getPosition: d => d.p,
+      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, ...MESH_AT, mesh: TWALL, getPosition: d => d.p,
         getScale: [1, 1, e], getColor: [24, 33, 29], material: TMAT, updateTriggers: {getScale: e}})));
     } else L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
-      id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+      id: 'terrain', data: TERRAIN, ...MESH_AT, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
     if (CHK && bldShown() && state.ovl.bld && VS.zoom >= CH_ZOOM.b - 0.5) for (const [f, c] of CHB) {
       const cnt = c.d && c.d.mesh ? bldCount(c.d) : 0;
       if (cnt) L.push(keep('bld-' + f, [c.d.k, cnt, state.ground], () => new LodMeshLayer({
-        id: 'bld-' + f, data: TERRAIN, mesh: c.d.mesh, drawCount: cnt, getPosition: d => d.p, getColor: [228, 223, 214],
+        id: 'bld-' + f, data: TERRAIN, ...MESH_AT, mesh: c.d.mesh, drawCount: cnt, getPosition: d => d.p, getColor: [228, 223, 214],
+        pickable: DEV.has('pick'),                  // #pick: only for the alignment check (tools/preview/align.js)
         texture: state.ground === 'photo' ? c.d.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
         material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
     }
     if (BMESH && bldShown() && (BLDN = bldCount())) L.push(keep('buildings', [BMESH_K, state.ground, BLDN], () => new LodMeshLayer({
-      id: 'buildings', data: TERRAIN, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
+      id: 'buildings', data: TERRAIN, ...MESH_AT, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
       texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
       material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
   }
@@ -753,17 +771,19 @@ function decodeBuildings(buf, B, hasRgb) {
   const NV = totV + wallV, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3);
   const uv = new Float32Array(NV * 2);
   const ground = new Float32Array(NV), rel = new Float32Array(NV), idx = new Uint32Array(totT * 3 + wallV / 4 * 6);
-  const X = q => (W + q / 65535 * (E - W) - LON0) * MX, Y = q => (N - q / 65535 * (N - S) - LAT0) * MY;
   const lonQ = q => W + q / 65535 * (E - W), latQ = q => N - q / 65535 * (N - S);
   const side = new Float32Array(n), i0 = new Uint32Array(n + 1);   // per building: footprint size (m) and its index range
+  const cen = new Float64Array(n * 2);                              // its centre as lon / lat (alignment check only)
   let v = 0, k = 0, qv = 0, qt = 0;
   for (let b = 0; b < n; b++) {
     const nv = nV[b], ne = nExt[b], h = hdm[b] / 10;
     i0[b] = k;
-    let g = Infinity, x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+    let g = Infinity, x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity, sl = 0, sa = 0;
+    for (let j = 0; j < ne; j++) { sl += lonQ(Q[(qv + j) * 2]); sa += latQ(Q[(qv + j) * 2 + 1]); }
+    cen[b * 2] = sl / ne; cen[b * 2 + 1] = sa / ne;
     for (let j = 0; j < ne; j++) {
       g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
-      const bx = X(Q[(qv + j) * 2]), by = Y(Q[(qv + j) * 2 + 1]);
+      const [bx, by] = toMesh(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1]));
       x0b = Math.min(x0b, bx); x1b = Math.max(x1b, bx); y0b = Math.min(y0b, by); y1b = Math.max(y1b, by);
     }
     side[b] = Math.max(x1b - x0b, y1b - y0b, h);    // what the building spans on screen: its footprint, or its height
@@ -771,7 +791,8 @@ function decodeBuildings(buf, B, hasRgb) {
     const ru = ((2 * b) % AW + 0.5) / AW, rv = (Math.floor(2 * b / AW) + 0.5) / AH;
     const wu = ((2 * b + 1) % AW + 0.5) / AW, wv = (Math.floor((2 * b + 1) / AW) + 0.5) / AH;
     for (let j = 0; j < nv; j++) {                  // roof
-      pos[v * 3] = X(Q[(qv + j) * 2]); pos[v * 3 + 1] = Y(Q[(qv + j) * 2 + 1]); nor[v * 3 + 2] = 1;
+      const xy = toMesh(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1]));
+      pos[v * 3] = xy[0]; pos[v * 3 + 1] = xy[1]; nor[v * 3 + 2] = 1;
       uv[v * 2] = ru; uv[v * 2 + 1] = rv;
       ground[v] = g; rel[v] = h; v++;
     }
@@ -800,6 +821,7 @@ function decodeBuildings(buf, B, hasRgb) {
   const sorted = new Uint32Array(k), LOD_SIDE = new Float32Array(n), LOD_END = new Uint32Array(n);
   let w = 0;
   order.forEach((b, r) => { sorted.set(idx.subarray(i0[b], i0[b + 1]), w); w += i0[b + 1] - i0[b]; LOD_SIDE[r] = side[b]; LOD_END[r] = w; });
+  const centres = order.slice(0, 300).map(b => [cen[b * 2], cen[b * 2 + 1]]);
   idx.set(sorted);
   let tex = null;
   if (RGB) {                                        // roof: the photo colour, lifted a little; walls: paler and greyer
@@ -812,7 +834,7 @@ function decodeBuildings(buf, B, hasRgb) {
     }
     cv.getContext('2d').putImageData(im, 0, 0); tex = cv;
   }
-  return {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END, k: 0, mesh: null};
+  return {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END, k: 0, mesh: null, centres};
 }
 function placeOne(b) {                              // z = ground x relief + real height (re-run when relief changes)
   const e = ex(), {pos, ground, rel} = b, deep = 1 + 0.12 * e;     // wall feet go deeper with the relief
@@ -907,6 +929,7 @@ function chunkStatus() {
   const wy = $('wayst');
   if (CHK && CHK.waterways && wy) wy.textContent = VS.zoom < CH_ZOOM.w ? 'zoom in' : `${fmt([...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0))} lines`;
 }
+window.__bldCentres = () => [...CHB].filter(([, c]) => c.d).map(([f, c]) => [f, c.d.centres]);
 window.__chunks = () => CHK && ({b: [...CHB.values()].filter(c => c.d).length, parts: [...CHB.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0),
                                  w: [...CHW.values()].filter(c => c.d).length, lines: [...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0), busy: chBusy});
 
