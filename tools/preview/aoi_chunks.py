@@ -20,6 +20,7 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pyproj
+import rasterio
 import shapely
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -45,7 +46,28 @@ def groups(x, y, size):
     return {(int(ix[g[0]]), int(iy[g[0]])): g for g in np.split(order, cut)}
 
 
-def write_buildings(path, out, size_m, min_m2):
+def roof_colours(src, geoms, box28992):
+    """One colour per part: the mean of 3x3 photo pixels at a point inside the footprint (as build_preview does for the
+    Golden Tile), read from the square's own window of the mosaic. Parts on a missing piece of photo get a plain roof."""
+    from rasterio.windows import from_bounds
+
+    win = from_bounds(*box28992, src.transform).round_offsets().round_lengths()
+    img = src.read(window=win, boundless=True, fill_value=0)
+    inv = ~src.window_transform(win)
+    pt = shapely.point_on_surface(geoms)
+    cf, rf = inv * (shapely.get_x(pt), shapely.get_y(pt))
+    acc = np.zeros((3, len(geoms)), "float32")
+    for dr in (-1, 0, 1):
+        for dc in (-1, 0, 1):
+            r = np.clip(rf.astype(int) + dr, 0, img.shape[1] - 1)
+            c = np.clip(cf.astype(int) + dc, 0, img.shape[2] - 1)
+            acc += img[:, r, c]
+    roof = np.round(acc / 9).astype("u1").T
+    roof[roof.sum(axis=1) < 24] = (196, 189, 178)
+    return roof
+
+
+def write_buildings(path, out, size_m, min_m2, aerial=None):
     bd = gpd.read_parquet(path, columns=["height_m", "geometry"])
     assert bd.crs.to_epsg() == 28992
     total = len(bd)
@@ -57,11 +79,14 @@ def write_buildings(path, out, size_m, min_m2):
     print(f"buildings: {total} in the table, {len(geoms)} parts to draw (>= {min_m2:g} m2, with a height)", flush=True)
     b = shapely.bounds(geoms)
     files, parts = [], 0
+    photo = rasterio.open(aerial) if aerial else None
     for (ix, iy), g in sorted(groups((b[:, 0] + b[:, 2]) / 2, (b[:, 1] + b[:, 3]) / 2, size_m).items()):
         gg = geoms[g]
-        box = bounds4326(b[g, 0].min(), b[g, 1].min(), b[g, 2].max(), b[g, 3].max())
+        box28992 = (b[g, 0].min(), b[g, 1].min(), b[g, 2].max(), b[g, 3].max())
+        box = bounds4326(*box28992)
+        roof = roof_colours(photo, gg, box28992) if photo else None
         try:
-            blob, n, _ = pack_buildings(gg, shapely.constrained_delaunay_triangles(gg), heights[g], "EPSG:28992", box)
+            blob, n, _ = pack_buildings(gg, shapely.constrained_delaunay_triangles(gg), heights[g], "EPSG:28992", box, roof)
         except ValueError:                       # no part of this square could be packed
             continue
         if not n:
@@ -71,7 +96,7 @@ def write_buildings(path, out, size_m, min_m2):
         files.append({"f": name, "b": [round(v, 6) for v in box], "n": n})
         parts += n
     print(f"buildings: {parts} parts in {len(files)} files", flush=True)
-    return {"files": files, "n": parts, "total": total, "run_id": source_run(path), "square_m": size_m}
+    return {"files": files, "n": parts, "total": total, "run_id": source_run(path), "square_m": size_m, "rgb": bool(photo)}
 
 
 def write_waterways(path, out, size_m):
@@ -105,6 +130,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--buildings", help="silver/vector/buildings parquet (EPSG:28992, height_m)")
     ap.add_argument("--waterways", help="silver/water/waterways parquet (EPSG:28992 lines)")
+    ap.add_argument("--aerial", help="RGB mosaic (EPSG:28992) from fetch_luchtfoto.py: one roof colour per building part")
     ap.add_argument("--min-building-m2", type=float, default=30.0)
     ap.add_argument("--building-square-m", type=float, default=4000.0)
     ap.add_argument("--waterway-square-m", type=float, default=8000.0)
@@ -117,7 +143,7 @@ def main():
         index["waterways"] = write_waterways(a.waterways, out, a.waterway_square_m)
         idx_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     if a.buildings:
-        index["buildings"] = write_buildings(a.buildings, out, a.building_square_m, a.min_building_m2)
+        index["buildings"] = write_buildings(a.buildings, out, a.building_square_m, a.min_building_m2, a.aerial)
         idx_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     size = sum(f.stat().st_size for f in out.iterdir()) / 1e6
     print(f"{idx_path}: {', '.join(f'{k} {len(v['files'])} files' for k, v in index.items())}; {size:.0f} MB in all")

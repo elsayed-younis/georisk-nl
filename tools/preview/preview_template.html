@@ -368,7 +368,7 @@ $('lede').textContent = 'A screening view of flood and drainage, heat, air quali
 // CELLFLOW: the lines are cell-to-cell drainage from downstream_h3_id (a whole study area), not the 5 m stream network
 const CELLFLOW = !!(D.flow && D.flow.flow_kind === 'cells');
 const FLOW_NAME = CELLFLOW ? 'Cell-to-cell drainage' : 'Water flow paths';
-$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · ${CELLFLOW ? 'terrain from cell means' : 'AHN 5 m'}`;
+$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · ${(D.flow && D.flow.terrain_note) || (CELLFLOW ? 'terrain from cell means' : 'AHN 5 m')}`;
 $('stats').innerHTML = [[fmt(D.qa.km), CELLFLOW ? 'km drainage' : 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), CELLFLOW ? 'low points' : 'outlets'],
   [M4 ? fmt(D.hexes.filter(h => h.rc === 'elevated' || h.rc === 'high').length) : '–', 'cells at risk']]
   .map(([n, l]) => `<div><b class="num">${n}</b><span>${l}</span></div>`).join('');
@@ -478,6 +478,8 @@ let MGRID = null, TCH = null, TWALL = null;
 // Ground photo as on-demand chunk textures (build_preview.py --tiles-out). Needs http: a page opened from file://
 // may not put other local files into WebGL textures, so there the elevation colours are used instead.
 const TL = D.tiles && location.protocol !== 'file:' && !LOWQ ? D.tiles : null;
+// ground size of one pixel of the finest photo chunk (the Golden Tile build: 0.75 m; a larger area with the same chunk size: coarser)
+const PHOTO_M = TL ? (m => m < 1 ? m.toFixed(2) : m.toFixed(1))((TL.bounds[2] - TL.bounds[0]) * 111320 * Math.cos((TL.bounds[1] + TL.bounds[3]) / 2 * Math.PI / 180) / TL.k / TL.lods[TL.lods.length - 1]) : null;
 // Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
 // metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
 const ERR = LOWQ ? 0.6 : 0.3;
@@ -669,8 +671,9 @@ function layers() {
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
     if (CHK && bldShown() && state.ovl.bld && VS.zoom >= CH_ZOOM.b - 0.5) for (const [f, c] of CHB) {
       const cnt = c.d && c.d.mesh ? bldCount(c.d) : 0;
-      if (cnt) L.push(keep('bld-' + f, [c.d.k, cnt], () => new LodMeshLayer({
+      if (cnt) L.push(keep('bld-' + f, [c.d.k, cnt, state.ground], () => new LodMeshLayer({
         id: 'bld-' + f, data: TERRAIN, mesh: c.d.mesh, drawCount: cnt, getPosition: d => d.p, getColor: [228, 223, 214],
+        texture: state.ground === 'photo' ? c.d.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
         material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
     }
     if (BMESH && bldShown() && (BLDN = bldCount())) L.push(keep('buildings', [BMESH_K, state.ground, BLDN], () => new LodMeshLayer({
@@ -882,7 +885,7 @@ function updateChunks() {
       if (chBusy >= 4) continue;                    // the rest follows when these are in (chunkSoon below)
       const rec = {f, d: null, last: now}; map.set(f.f, rec); chBusy++;
       gunzip(`${CHK.dir}/${f.f}`).then(buf => {
-        rec.d = kind === 'b' ? decodeBuildings(buf, f.b, false) : decodeWays(buf, f.b);
+        rec.d = kind === 'b' ? decodeBuildings(buf, f.b, !!CHK.buildings.rgb) : decodeWays(buf, f.b);
         if (kind === 'b') placeOne(rec.d);
       }).catch(err => { console.warn('chunk', err); map.delete(f.f); })
         .finally(() => { chBusy--; chunkStatus(); draw(); chunkSoon(); });
@@ -1234,7 +1237,7 @@ function renderLegend() {
   const k = state.mode === 'terrain' ? (state.ground === 'photo' ? 'photo' : 'elevation') : state.ind;
   let body = '';
   if (k === 'photo') {
-    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? 'down to 0.75 m pixels as you zoom in' : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
+    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? `down to ${PHOTO_M} m pixels as you zoom in` : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
   } else if (k === 'elevation') {
     body = `<div class="ramp" style="background:linear-gradient(90deg,${pal.map(([s, c]) => `rgb(${c}) ${Math.round(Math.pow(s, 1 / 0.55) * 100)}%`).join(',')})"></div>` +
       `<div class="ticks tab"><span>${fmt(D.zmin, 0)}</span><span>${fmt((D.zmin + D.zmax) / 2, 0)}</span><span>${fmt(D.zmax, 0)}+</span></div>`;

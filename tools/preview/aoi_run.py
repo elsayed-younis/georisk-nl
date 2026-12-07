@@ -5,6 +5,7 @@ there is no flow-path product and the 5 m DTM is 1.6 GB, so this script writes a
 `gold/master/master_table` and `gold/master/h3_cells`:
 
     dtm_cells.tif             a coarse DTM: every pixel takes the dem_mean_m of the res 9 cell it falls in
+    dtm_real.tif              with --dtm: the published 5 m DTM averaged to 25 m over the same extent
     terrain_columns.parquet   the terrain columns of the master table, as they are
     flow_paths.parquet        the cell-to-cell drainage network: cells joined along downstream_h3_id, kept where at
     outlets.parquet           least --threshold-km2 of cells drain through, cut into reaches between confluences
@@ -55,6 +56,36 @@ def coarse_dtm(cells: gpd.GeoDataFrame, z: dict, pixel_m: float, path: Path) -> 
                        nodata=NODATA, transform=from_origin(left, top, pixel_m, pixel_m), compress="deflate") as dst:
         dst.write(out.reshape(h, w), 1)
     print(f"dtm_cells.tif: {w} x {h} px at {pixel_m:g} m, {100 * float((out != NODATA).mean()):.1f} % inside the cells")
+
+
+def real_dtm(dtm_path: str, cells_tif: Path, pixel_m: float, path: Path) -> None:
+    """The published 5 m DTM averaged to `pixel_m` over the same extent as the cell grid.
+
+    Where the DTM has no data inside the cells (open water, a few gaps) the cell's dem_mean_m is used, so the surface
+    has no holes there. Outside the cells it stays NoData (sea, outside the study area)."""
+    from rasterio.warp import Resampling, reproject
+
+    with rasterio.open(cells_tif) as c:
+        left, bottom, right, top = c.bounds
+        cz = c.read(1)
+    w, h = int(round((right - left) / pixel_m)), int(round((top - bottom) / pixel_m))
+    tr = from_origin(left, top, pixel_m, pixel_m)
+    out = np.full((h, w), NODATA, dtype="float32")
+    with rasterio.open(dtm_path) as src:
+        assert src.crs.to_epsg() == 28992
+        reproject(rasterio.band(src, 1), out, dst_transform=tr, dst_crs="EPSG:28992", dst_nodata=NODATA,
+                  resampling=Resampling.average)
+    k = cz.shape[0] / h                                    # the cell grid is coarser: nearest cell pixel per DTM pixel
+    rows = np.minimum((np.arange(h) * k).astype(int), cz.shape[0] - 1)
+    cols = np.minimum((np.arange(w) * cz.shape[1] / w).astype(int), cz.shape[1] - 1)
+    cell = cz[rows][:, cols]
+    gap = (out == NODATA) | ~np.isfinite(out)
+    out = np.where(cell == NODATA, NODATA, np.where(gap, cell, out)).astype("float32")
+    with rasterio.open(path, "w", driver="GTiff", width=w, height=h, count=1, dtype="float32", crs="EPSG:28992",
+                       nodata=NODATA, transform=tr, compress="deflate") as dst:
+        dst.write(out, 1)
+    print(f"{path.name}: {w} x {h} px at {pixel_m:g} m from the 5 m DTM; "
+          f"{100 * float((gap & (cell != NODATA)).sum()) / max(int((cell != NODATA).sum()), 1):.1f} % of the land filled from cell means")
 
 
 def cell_network(m: pd.DataFrame, xy: dict, area: dict, threshold_km2: float):
@@ -137,6 +168,8 @@ def main():
     ap.add_argument("--master-run-id", default="unknown")
     ap.add_argument("--threshold-km2", type=float, default=1.0, help="draw a cell link where at least this drains through")
     ap.add_argument("--pixel-m", type=float, default=150.0, help="pixel of the coarse DTM")
+    ap.add_argument("--dtm", help="silver/rasters/dtm (5 m): also write dtm_real.tif, the real terrain at --dtm-pixel-m")
+    ap.add_argument("--dtm-pixel-m", type=float, default=25.0)
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -151,6 +184,8 @@ def main():
     m.to_parquet(out / "terrain_columns.parquet", index=False)
     coarse_dtm(cells, {h: float(v) for h, v in zip(m.h3_id, m.dem_mean_m) if pd.notna(v)}, a.pixel_m,
                out / "dtm_cells.tif")
+    if a.dtm:
+        real_dtm(a.dtm, out / "dtm_cells.tif", a.dtm_pixel_m, out / "dtm_real.tif")
     fp, outlets, n_stream = cell_network(m, xy, area, a.threshold_km2)
     fp.to_parquet(out / "flow_paths.parquet", index=False)
     outlets.to_parquet(out / "outlets.parquet", index=False)
@@ -172,7 +207,8 @@ def main():
     (out / "qa_report.json").write_text(json.dumps(qa, indent=2), encoding="utf-8")
     (out / "product_flow_paths.json").write_text(json.dumps(
         {"dataset_id": "preview only: cell-to-cell drainage from gold/master/master_table", "source_id": src,
-         "flow_kind": "cells", "flow_note": NOTE, "params": {"threshold_km2": a.threshold_km2}}, indent=2), encoding="utf-8")
+         "flow_kind": "cells", "flow_note": NOTE, "params": {"threshold_km2": a.threshold_km2},
+         "terrain_note": f"AHN DTM at {a.dtm_pixel_m:g} m" if a.dtm else "terrain from cell means"}, indent=2), encoding="utf-8")
     print(json.dumps(qa["flow_paths"]))
 
 

@@ -59,6 +59,9 @@ def args():
     ap.add_argument("--dim-outside", action="store_true", help="darken the ground outside the DTM's data (sea, outside the AOI)")
     ap.add_argument("--chunks", help="index.json written by aoi_chunks.py (buildings and waterways in files loaded by view; "
                                      "the folder must sit next to --out, and the page must be served, not opened as a file)")
+    ap.add_argument("--skip-tiles", action="store_true", help="--tiles-out: keep the chunk textures already there "
+                                                              "(same DTM, photo and --tile-chunks as when they were written)")
+    ap.add_argument("--tile-chunks", type=int, default=CHUNKS, help="--tiles-out: chunks per side (a larger area needs more)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
@@ -132,7 +135,7 @@ def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
     return out, int(cut.sum())
 
 
-def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr) -> dict:
+def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr, CHUNKS: int = CHUNKS) -> dict:
     """Aerial photo as CHUNKS x CHUNKS textures over the mesh extent, each at every size in CHUNK_LODS.
 
     The page draws the terrain as the same chunks and loads, per chunk, the size its place on screen needs. The
@@ -150,6 +153,12 @@ def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr
             px = np.zeros((3, full, full), "uint8")
             reproject(rasterio.band(s, [1, 2, 3]), px, dst_transform=tr, dst_crs="EPSG:4326",
                       resampling=Resampling.bilinear)
+            if not px.any():                                    # sea, or outside a land-only mosaic: nothing to show
+                for size in CHUNK_LODS:
+                    f = out / str(size) / f"{cx}_{cy}.jpg"
+                    Image.new("RGB", (16, 16), (17, 22, 24)).save(f, "JPEG", quality=86)
+                    total += f.stat().st_size
+                continue
             shade = np.ones((full, full), "float32")
             reproject(lit.astype("float32"), shade, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
                       dst_crs="EPSG:4326", resampling=Resampling.bilinear)
@@ -374,7 +383,12 @@ def main():
 
     tiles = None
     if a.aerial and a.tiles_out:
-        tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr)
+        done = Path(a.tiles_out) / str(CHUNK_LODS[-1]) / f"{a.tile_chunks - 1}_{a.tile_chunks - 1}.jpg"
+        if a.skip_tiles and done.exists():
+            tiles = {"k": a.tile_chunks, "lods": list(CHUNK_LODS), "bounds": [west, g_s, g_e, north]}
+        else:
+            tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr,
+                                         a.tile_chunks)
         tiles["dir"] = Path(a.tiles_out).resolve().relative_to(Path(a.out).resolve().parent).as_posix()
 
     def z_mesh(lon, lat):
@@ -571,7 +585,7 @@ def main():
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
         "bld": bld, "ztop": ztop, "chunks": chunks,
         # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
-        "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note")},
+        "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note", "terrain_note")},
         "ind": ind, "services": services, "outlets": outlets, "sources": sources,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],

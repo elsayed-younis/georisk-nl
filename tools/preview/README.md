@@ -126,7 +126,7 @@ python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_
 - **Lines:** cell-to-cell drainage from `downstream_h3_id` (a cell drains to its lowest neighbour), drawn where at least
   `--threshold-km2` drains through. They are short and end at local low points. They are **not** the 5 m stream
   network, and the page says so in its footer, its legend and its overlay name.
-- **Not in it:** the aerial photo and the raw rasters.
+- **Not in it:** the raw rasters. The aerial photo comes with the served build below.
 
 ### Buildings and waterways, loaded by view
 
@@ -143,6 +143,14 @@ python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --o
   detail of the Golden Tile build. Footprints under 30 m² or without a height are left out, as before.
 - **Waterways:** every TOP10NL line (ditches, canals, streams) in 8 km squares, drawn from zoom 11.2.
 - **Waterbodies** are painted into the ground texture.
+- **Real terrain and photo ground:** `aoi_run.py --dtm <silver/rasters/dtm>` also writes `dtm_real.tif`, the 5 m DTM
+  averaged to 25 m (gaps inside the land take the cell mean). `fetch_luchtfoto.py --land <polygons> --workers 4`
+  fetches the PDOK photo for the land only, and continues a stopped run. With `--aerial ... --tiles-out ...
+  --tile-chunks 16` the ground is the photo in 16 x 16 chunks, about 2.3 m per pixel at the finest size for the
+  Randstad at 2 m; `--skip-tiles` keeps chunks already written. `aoi_chunks.py --aerial` gives every building part
+  its roof colour from the photo.
+- **Limits:** the terrain mesh of one page is at most 2048 cells across, about 85 m for the Randstad (12 m for the
+  Golden Tile), so relief is smooth close up. The photo is 2 m, against 0.75 m for the Golden Tile.
 - The same page works both ways. Opened as a file it shows the cells and says that buildings and waterways need the
   local server; served, it loads them. Nothing leaves the machine: the server binds to 127.0.0.1.
 - All 103,065 cells with every M4 indicator are in one file of about 79 MB. In headless Chrome it loads in under 2 s
