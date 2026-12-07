@@ -94,7 +94,7 @@ RUN_MODE=prod .venv/bin/python src/m1_vector/publish_m1.py --only waterways --up
 
 ## Known caveats
 
-- **3D BAG heights:** 63 buildings are above 150 m and 3 above 300 m (777, 571, 316 m). The tallest building in the Netherlands is about 215 m, so at least 777 and 571 are source errors (316 m may be the Gerbrandy tower in Lopik). They are kept as delivered; cap `height_m` downstream if it is used for risk.
+- **3D BAG heights:** 63 buildings are above 150 m and 3 above 300 m (777, 571, 316 m). Two groups: 3D BAG errors (777 m Amsterdam, 571 and 235 m Hoeksche Waard, 316 m Rotterdam, 246 m Gouda; the tallest building in the Netherlands is about 215 m) and real structures registered as BAG panden (Gerbrandy tower in IJsselstein 221 m, an Amsterdam chimney 173 m, wind turbines in Dronten ~169 m with 29 m2 footprints). Kept as delivered; downstream: drop `footprint_m2 < 50 and height_m > 100`, cap at 220 m.
 - `leisure=garden` without `access=private` stays in green_public (OSM tagging limit).
 - CBS Wijken en Buurten is not listed in `docs/ATTRIBUTIONS.md` (to be confirmed by M0).
 - `config.py` and `fetch_aoi.py` are from the first stage (Utrecht municipality boundary) and are superseded by `build_aoi.py`.
