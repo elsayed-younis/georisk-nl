@@ -65,8 +65,12 @@ def test_bad_run_mode(monkeypatch):
 
 
 def test_prod_fetch_stops_while_run_id_null(monkeypatch):
+    """A mode whose master_table is not pinned stops before any lake access (the shipped config pins both now)."""
     import fetch_master
     monkeypatch.setenv("RUN_MODE", "prod")
     monkeypatch.setattr(sys, "argv", ["fetch_master.py"])
+    unpinned = {"prod": {"master_table": {"product": "master/master_table", "run_id": None,
+                                          "file": "master_table.parquet"}}}
+    monkeypatch.setattr(fetch_master, "load_yaml", lambda name: unpinned)
     with pytest.raises(SystemExit, match="run_id is null"):
         fetch_master.main()

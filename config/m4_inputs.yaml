@@ -16,5 +16,5 @@ sample:
 prod:
   master_table:
     product: master/master_table
-    run_id: null                         # set when M3 publishes the Randstad master table (M3 prod design, PR #17)
+    run_id: 20261207T002132383Z-38b2     # first Randstad prod run: 103,065 cells, imperv_frac NULL (upstream_clms_outage)
     file: master_table.parquet

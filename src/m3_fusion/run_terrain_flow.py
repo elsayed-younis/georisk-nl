@@ -91,6 +91,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--burn-depth-m", type=float, default=hydro.HydroParams.burn_depth_m)
     ap.add_argument("--dtm-run-id", default="unknown")
     ap.add_argument("--waterways-run-id", default=None)
+    ap.add_argument("--waterbodies-run-id", default=None)
     ap.add_argument("--skip-flow", action="store_true", help="terrain columns only (Part A)")
     ap.add_argument("--publish", action="store_true")
     ap.add_argument("--confirm-prod", action="store_true", help="required to publish with RUN_MODE=prod")
@@ -103,8 +104,8 @@ def main(argv=None) -> dict:
             raise SystemExit("--publish needs the flow paths: drop --skip-flow")
         if run_mode == "prod" and not a.confirm_prod:
             raise SystemExit("RUN_MODE=prod publishes to gold/hydro (the production path): add --confirm-prod")
-        unpublished = [r for r in (a.dtm_run_id, a.waterways_run_id) if r is None or r == "unknown"
-                       or str(r).startswith("local:")]
+        used = [a.dtm_run_id, a.waterways_run_id] + ([a.waterbodies_run_id] if a.waterbodies else [])
+        unpublished = [r for r in used if r is None or r == "unknown" or str(r).startswith("local:")]
         if unpublished:
             raise SystemExit(f"inputs {unpublished} are not published silver runs: publish them first")
 
@@ -120,6 +121,8 @@ def main(argv=None) -> dict:
     source_runs = {"dtm": a.dtm_run_id}
     if a.waterways:
         source_runs["waterways"] = a.waterways_run_id or "unknown"
+    if a.waterbodies:                       # burned into the DTM as well, so it is an input like the waterways
+        source_runs["waterbodies"] = a.waterbodies_run_id or "unknown"
     qa: dict = {"created_at": datetime.now(UTC).isoformat(), "run_mode": run_mode, "source_run_ids": source_runs}
 
     # ---- Part A: terrain columns ------------------------------------------------------
