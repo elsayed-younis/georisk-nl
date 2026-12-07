@@ -436,9 +436,9 @@ const BLD_TITLE = "3D layer: the 3D BAG footprints above the preview's size cut-
 $('ovl').innerHTML =
   `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}${FLOW_NAME}</span><em>${fmt(D.qa.km)} km</em></label>` +
   (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" ${CELLFLOW ? '' : 'checked'}><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
-  (STR ? `<label class="chk" title="The modelled 5 m stream network (gold/hydro/flow_paths). It exists for the ${STR.name} only; the rest of the area has the cell-to-cell drainage."><input type="checkbox" data-o="str" checked><span>${iconSvg(ICON_EXTRA.flow)}Stream network, ${STR.name}</span><em>${fmt(STR.km)} km</em></label>` +
-    `<label class="chk" title="Where the 5 m network leaves the ${STR.name}. Not real outlets: the water goes on, the network is not computed beyond the tile."><input type="checkbox" data-o="strout" checked><span>${iconSvg(ICON_EXTRA.outlets)}Tile edge, ${STR.name}</span><em>${STR.outlets.length}</em></label>` +
-    `<div class="fine" style="margin:-2px 0 6px 24px"><button class="lnk" id="strgo">Go to the ${STR.name}</button></div>` : '') +
+  (STR ? `<label class="chk" title="${STR.whole ? 'The modelled 5 m stream network of the whole area, routed in windows and joined. Screening only.' : `The modelled 5 m stream network (gold/hydro/flow_paths). It exists for the ${STR.name} only; the rest of the area has the cell-to-cell drainage.`}"><input type="checkbox" data-o="str" checked><span>${iconSvg(ICON_EXTRA.flow)}Stream network, ${STR.whole ? '5 m' : STR.name}</span><em>${fmt(STR.km)} km</em></label>` +
+    `<label class="chk" title="${STR.whole ? 'Where the 5 m network ends: at the sea, at large water, or at the edge of the study area.' : `Where the 5 m network leaves the ${STR.name}. Not real outlets: the water goes on, the network is not computed beyond the tile.`}"><input type="checkbox" data-o="strout" checked><span>${iconSvg(ICON_EXTRA.outlets)}${STR.whole ? 'Network ends' : `Tile edge, ${STR.name}`}</span><em>${STR.outlets.length}</em></label>` +
+    (STR.whole ? '' : `<div class="fine" style="margin:-2px 0 6px 24px"><button class="lnk" id="strgo">Go to the ${STR.name}</button></div>`) : '') +
   (D.bld || (CHK && CHK.buildings) ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
     `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
   (CHK && CHK.waterways ? `<label class="chk" title="Every mapped ditch, canal and stream (TOP10NL). Loaded for the part in view."><input type="checkbox" data-o="ways" checked><span>${iconSvg(ICON_EXTRA.flow)}Waterways (TOP10NL)</span><em id="wayst">zoom in</em></label>` : '') +
@@ -450,7 +450,7 @@ $('ovl').innerHTML =
 const NB_TOTAL = D.hexes.some(h => h.nb != null) ? D.hexes.reduce((a, h) => a + (h.nb || 0), 0) : null;
 const src = D.sources || {};
 $('foot').innerHTML =
-  (CELLFLOW ? `<p>Screening only. ${D.flow.flow_note}${STR ? ` That network is drawn on top, in brighter blue, inside the ${STR.name}. It stops at the edge of that tile: the rings there mark where water leaves the computed area, not real outlets.` : ''} M4 scores are relative within this area.</p>`
+  (CELLFLOW ? `<p>Screening only. ${STR && STR.whole ? D.flow.flow_note.replace(', which exists for the Golden Tile only', ', published for the Golden Tile only') : D.flow.flow_note}${STR ? (STR.whole ? ` A 5 m stream network of the whole area (${STR.run}) is drawn on top, in brighter blue. It was routed in windows and joined, so it is close to, not identical to, a one-piece run. It ends at the sea, at large water or at the edge of the study area (rings).` : ` That network is drawn on top, in brighter blue, inside the ${STR.name}. It stops at the edge of that tile: the rings there mark where water leaves the computed area, not real outlets.`) : ''} M4 scores are relative within this area.</p>`
             : `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>`) +
   `<details><summary style="cursor:pointer;color:var(--muted)">Sources and licences</summary><p style="margin-top:6px">Data: AHN (CC0) · BGT/TOP10NL water (CC BY 4.0) · CBS population (CC BY 4.0) · 3D BAG (CC BY 4.0) · OpenStreetMap contributors (ODbL) · Copernicus.${src.aerial ? ' Aerial photo: ' + src.aerial + '.' : ''}` +
   ` Runs: flow paths ${src.flow_paths || '–'} ·${STR ? ` ${STR.name} flow paths ${STR.run} · ${STR.name} outlets ${STR.outletsRun || '–'} ·` : ''} DTM ${src.dtm || '–'} · waterways ${src.waterways || '–'} · waterbodies ${src.waterbodies || '–'} · M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
@@ -1159,7 +1159,7 @@ function renderInspector() {
     H.forEach(x => { if (x.pop == null) sup++; else pop += x.pop; nb += x.nb || 0; const k = x.rc || 'unknown'; cls[k] = (cls[k] || 0) + 1; });
     const fall = T.z0 - T.z1;
     html += `<div class="blk"><h4>WATER FROM HERE · ALONG THE PATH</h4><div class="kv">` +
-      `<div><b class="num">${fmt(T.len / 1000, 1)}</b><span>km to the ${T.open || T.str ? 'tile edge' : 'outlet'}</span></div>` +
+      `<div><b class="num">${fmt(T.len / 1000, 1)}</b><span>km to the ${T.str && STR.whole ? 'network end' : T.open || T.str ? 'tile edge' : 'outlet'}</span></div>` +
       `<div><b class="num">${fmt(Math.abs(fall), 1)}</b><span>m ${fall >= 0 ? 'fall' : 'rise'}</span></div>` +
       `<div><b class="num">${T.reaches}</b><span>reaches</span></div>` +
       (M4 ? `<div><b class="num">${fmt(H.length)}</b><span>cells crossed</span></div>` +
@@ -1167,7 +1167,7 @@ function renderInspector() {
             `<div><b class="num">${fmt(nb)}</b><span>buildings</span></div>` : '') + `</div>` +
       (M4 ? `<div class="cls">${CLASSES.filter(k => cls[k]).map(k => `<i style="flex:${cls[k]};background:${RC[k]}"></i>`).join('')}</div>` +
             `<div class="fine" style="margin-top:2px">${CLASSES.filter(k => cls[k]).map(k => `${k} ${cls[k]}`).join(' · ')}</div>` : '') +
-      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}${T.str ? `The path ends at the edge of the ${STR.name}; the network is not computed beyond it. ` : ''}Snapped to the nearest reach${T.str ? ` of the 5 m stream network (${STR.name})` : CELLFLOW ? ' of the cell-to-cell drainage' : ''} (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
+      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}${T.str ? (STR.whole ? 'The path ends where the 5 m network ends: at the sea, at large water or at the edge of the study area. ' : `The path ends at the edge of the ${STR.name}; the network is not computed beyond it. `) : ''}Snapped to the nearest reach${T.str ? ` of the 5 m stream network${STR.whole ? '' : ` (${STR.name})`}` : CELLFLOW ? ' of the cell-to-cell drainage' : ''} (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
   }
   // the cell's profile
   if (h) {
@@ -1330,7 +1330,7 @@ function renderLegend() {
     `<span class="gov" style="margin:0">${filterText()}${state.mode === 'terrain' ? ' (shown on H3 cells)' : ''}</span><button class="lnk" data-clear="1">Clear filter</button></div>` : '';
   $('legend').innerHTML = `<div><span class="t">${labelOf(k)}</span>${u ? `<span class="u">${u}</span>` : ''}</div>${body}${fbar}` +
     `<div class="foot">${state.ovl.flow ? `<span><i></i>${CELLFLOW ? 'Cell-to-cell drainage, width by order' : 'Water flow, width by stream order'}</span>` : ''}` +
-    `${STR && state.ovl.str && state.mode === 'terrain' ? `<span><i style="background:#60d6ff"></i>5 m stream network (${STR.name})</span>` : ''}` +
+    `${STR && state.ovl.str && state.mode === 'terrain' ? `<span><i style="background:#60d6ff"></i>5 m stream network${STR.whole ? '' : ` (${STR.name})`}</span>` : ''}` +
     `${state.trace && !state.trace.miss ? `<span><i style="background:#d2b07a"></i>Selected path</span>` : ''}</div>`;
 }
 $('legend').addEventListener('click', ev => {      // the legend is rebuilt on every change, so one listener for all of it
@@ -1412,9 +1412,9 @@ try {
         const k = state.ind;
         h = `<b>${labelOf(k)}</b> ${k === 'elevation' ? fmt(object.z, 1) + ' m' : k === 'risk_class' ? (object.rc || 'unknown') : fmtv(k, IND[k].vals[index]) + ' ' + (IND[k].unit === '0..1' ? '' : unitTxt(k))}`;
       } else if (layer.id === 'services') h = `<b>${SVC[object[2]][0].replace(/ \(OSM\)$/, '').replace(/ies$/, 'y').replace(/s$/, '')}</b>${object[3] ? ' · ' + object[3] : ''}`;
-      else if (layer.id === 'goutlets') h = `<b>Edge of the ${STR.name}</b> · the 5 m network is not computed beyond here · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
+      else if (layer.id === 'goutlets') h = `<b>${STR.whole ? 'Network end' : `Edge of the ${STR.name}`}</b> · ${STR.whole ? 'sea, large water or the edge of the study area' : 'the 5 m network is not computed beyond here'} · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
       else if (layer.id === 'outlets') h = `<b>Outlet</b> · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
-      else h = `<b>Reach ${object.id}</b>${layer.id.startsWith('gstreams') ? ` (${STR.name}, 5 m network)` : ''} · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
+      else h = `<b>Reach ${object.id}</b>${layer.id.startsWith('gstreams') ? ` (${STR.whole ? '' : STR.name + ', '}5 m network)` : ''} · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
       tip.innerHTML = h;
       const r = dk.getCanvas().getBoundingClientRect();
       Object.assign(tip.style, {display: 'block', left: Math.min(x + r.left + 12, window.innerWidth - 260) + 'px', top: (y + 12) + 'px'});

@@ -70,6 +70,8 @@ def args():
     ap.add_argument("--streams-run-id", default="", help="run_id of gold/hydro/flow_paths behind --streams-dir")
     ap.add_argument("--streams-outlets-run-id", default="", help="run_id of gold/hydro/outlets behind --streams-dir")
     ap.add_argument("--streams-name", default="Golden Tile", help="what that part of the area is called in the page")
+    ap.add_argument("--streams-whole", action="store_true", help="--streams-dir covers the whole area (run_flow_tiled), "
+                    "not a part of it: the page then words its ends as network ends, not as a tile edge")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
@@ -623,7 +625,7 @@ def main():
             q["h"] = scells.get(q["id"], [])
         sog = gpd.read_parquet(sd / "outlets.parquet").to_crs(4326)
         b = sfp.to_crs(4326).total_bounds
-        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "run": a.streams_run_id or "local run, not published",
+        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "whole": a.streams_whole, "run": a.streams_run_id or "local run, not published",
                    "outletsRun": a.streams_outlets_run_id or None, "km": round(float(sfp.length_m.sum()) / 1000),
                    "bounds": [round(float(v), 5) for v in b],
                    "outlets": [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),

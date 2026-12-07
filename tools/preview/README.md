@@ -131,6 +131,9 @@ python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_
   top, in brighter blue, as two overlays of their own with a "Go to" link. `--streams-name` names that part.
   Its outlets lie on the edge of that part, in the middle of the page, so they are shown as open rings named
   "Tile edge": the water goes on, the network is not computed beyond it.
+  With `--streams-whole` the folder holds a network for the whole area (`src/m3_fusion/run_flow_tiled.py`, routed in
+  windows and joined): the page then calls its ends "Network ends" (sea, large water or the edge of the study area)
+  and drops the "Go to" button.
 - **Not in it:** the raw rasters. The aerial photo comes with the served build below.
 
 ### Buildings and waterways, loaded by view
