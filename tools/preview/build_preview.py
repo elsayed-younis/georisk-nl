@@ -607,6 +607,18 @@ def main():
         sfp = gpd.read_parquet(sd / "flow_paths.parquet")
         assert sfp.crs.to_epsg() == 28992
         sp, sdmax = encode_paths(sfp)
+        scells = {}                                             # the cells each reach crosses, for click-to-follow
+        for row in sfp.itertuples():
+            xy = np.asarray(row.geometry.segmentize(20.0).coords)
+            lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+            seq = []
+            for la, lo in zip(lat, lon):
+                c = h3.latlng_to_cell(la, lo, 9)
+                if not seq or seq[-1] != c:
+                    seq.append(c)
+            scells[int(row.segment_id)] = [hidx[c] for c in seq if c in hidx]
+        for q in sp:
+            q["h"] = scells.get(q["id"], [])
         sog = gpd.read_parquet(sd / "outlets.parquet").to_crs(4326)
         b = sfp.to_crs(4326).total_bounds
         streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "run": a.streams_run_id or "local run, not published",

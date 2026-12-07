@@ -190,7 +190,9 @@ python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --o
   with `Height: value`, they are the plain columns on the dark backdrop.
 - **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a
   grey ramp get a ramp of their domain instead, with a note in the legend; the embedded data is not changed.
-- **Keys:** `R` reset the camera, `2` / `3` the view, `Esc` close the inspector and stop a flight.
+- **Keys:** `R` reset the camera, `2` / `3` the view, `Esc` close the inspector and stop a flight, `H` panels on / off.
+- **Panels:** on a desktop the `Panels` button (or `H`) hides the side panel and shortens the legend and the cell card
+  to their first lines, so the map takes the whole window. The same button brings them back.
 - **Link:** the view, indicator, 2D/3D and selected cell are kept in the URL hash
   (`#view=hex&ind=flood_domain_score&dim=2d&cell=<h3_id>`). Dev switches stay bare words in front: `#fps`, `#pdb`,
   `#failbld` (forces the buildings decode to fail).

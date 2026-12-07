@@ -168,6 +168,15 @@
   #glerr h3 { margin:0 0 8px; font:400 21px/1.2 var(--serif); } #glerr p { margin:0 0 6px; color:var(--muted); } #glerr code { color:var(--dim); font:11px var(--mono); }
   #glerr .btn { margin-top:10px; }
 
+  /* ---- panels off (desktop): the map takes the rail's place, the legend and the cell card keep their first lines ---- */
+  @media (min-width: 721px) {
+    body.mapfirst { --rail:0px; }
+    body.mapfirst #rail { display:none; }
+    body.mapfirst #legend { width:240px; padding:9px 12px 8px; }
+    body.mapfirst #legend .note, body.mapfirst #legend .gov, body.mapfirst #legend .foot { display:none; }
+    body.mapfirst #insp { width:300px; max-height:42%; }
+  }
+
   /* ---- phone ---- */
   #sheetbtn { display:none; }
   @media (max-width: 720px) {
@@ -231,6 +240,7 @@
   <button id="follow" class="wide" title="After a click on the terrain, a cell or a stream, fly the camera along the water to its outlet (Esc or a drag stops)">Follow: on</button>
   <button id="reset" title="Fly back to the opening view (R)">Reset</button>
   <button id="ana" title="Filters, top cells, search and CSV export">Analytics</button>
+  <button id="panels" class="wide" aria-pressed="true" title="Hide the side panel and shorten the legend and the cell card, to see more of the map (H)">Panels: on</button>
 </div>
 <div id="glerr" role="alert"><div><h3>3D view unavailable</h3><p id="glmsg"></p><p>The panels, legend and analytics still work. Turning on hardware acceleration or trying another browser usually fixes this.</p><code id="glcode"></code><br><button class="btn" id="glreload">Reload</button></div></div>
 
@@ -993,8 +1003,10 @@ function lodSoon() { if (TL && !lodT) lodT = setTimeout(() => { lodT = 0; update
 
 // ---- drop water + inspect --------------------------------------------------------------------------------------------
 const SNAP = 600;
-const VX = []; D.paths.forEach((p, i) => p.p.forEach((_, j) => VX.push(i, j)));
-const BY_ID = new Map(D.paths.map((p, i) => [p.id, i]));
+// A network to follow: its reaches, their vertices as (reach, vertex) pairs, and the reach index by id.
+const netOf = paths => { const vx = []; paths.forEach((p, i) => p.p.forEach((_, j) => vx.push(i, j)));
+  return {paths, vx, byId: new Map(paths.map((p, i) => [p.id, i]))}; };
+const NET = netOf(D.paths), NET_STR = STR ? {...netOf(STR.paths), str: true} : null;
 const metres = pts => { const t = [0]; for (let k = 1; k < pts.length; k++)
   t.push(t[k - 1] + Math.hypot((pts[k][0] - pts[k - 1][0]) * MX, (pts[k][1] - pts[k - 1][1]) * MY)); return t; };
 let traceN = 0;
@@ -1006,29 +1018,35 @@ function nearest(lon, lat, pts, stride, get) {
   }
   return [best, Math.sqrt(bd)];
 }
-function traceFrom(lon, lat) {
-  const [k, d] = nearest(lon, lat, VX, 2, k => D.paths[VX[k]].p[VX[k + 1]]);
+// Where the 5 m stream network of a part of the area is shown and a reach of it is about as near as the page's own
+// lines, the click follows that network: it is the finer of the two.
+const STR_BIAS = 150;
+function traceFrom(lon, lat, on) {                // on: the click hit a line of that network ('str' or 'own')
+  const near = N => nearest(lon, lat, N.vx, 2, k => N.paths[N.vx[k]].p[N.vx[k + 1]]);
+  let N = NET, [k, d] = on === 'str' ? [-1, Infinity] : on === 'own' || state.ovl.flow || !NET_STR ? near(NET) : [-1, Infinity];
+  if (on === 'str') { N = NET_STR; [k, d] = near(NET_STR); }
+  else if (on !== 'own' && NET_STR && state.ovl.str) { const [k2, d2] = near(NET_STR); if (k2 >= 0 && d2 <= SNAP && d2 <= d + STR_BIAS) { N = NET_STR; k = k2; d = d2; } }
   if (k < 0 || d > SNAP) return {miss: true, d, k: ++traceN};
-  const n = {i: VX[k], j: VX[k + 1]}, pts = [], cells = [], seen = new Set();
+  const VX = N.vx, n = {i: VX[k], j: VX[k + 1]}, pts = [], cells = [], seen = new Set();
   let i = n.i, first = true, len = 0, z0 = null, z1 = null, reaches = 0;
   for (let guard = 0; i !== undefined && guard < 5000; guard++) {
-    const p = D.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;
+    const p = N.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;
     if (first) z0 = p.z0 + (p.z1 - p.z0) * frac;
     len += p.len * (1 - frac); z1 = p.z1; reaches++;
     pts.push(...p.p.slice(first ? n.j : 0));
     for (const c of p.h.slice(Math.floor(frac * p.h.length))) if (!seen.has(c)) { seen.add(c); cells.push(c); }
     first = false;
     if (p.ds < 0) break;
-    i = BY_ID.get(p.ds);
+    i = N.byId.get(p.ds);
   }
   const hpts = cells.map(c => [...HEXC[c], D.hexes[c].z]);
   return {k: ++traceN, pts, ts: metres(pts), hpts, hts: metres(hpts), cells, hit: new Set(cells), len, z0, z1, reaches,
-          open: i === undefined, snap: d};
+          open: i === undefined, snap: d, str: !!N.str};
 }
 function inspect(lon, lat, o = {}) {              // o.cell: a known cell; o.follow false: no follow flight; o.moved: the caller moves the camera
   const [c, dc] = nearest(lon, lat, HEXC, 1, k => HEXC[k]);
   state.cell = o.cell != null ? o.cell : c >= 0 && dc < 320 ? c : null;
-  state.trace = traceFrom(lon, lat);
+  state.trace = traceFrom(lon, lat, o.net);
   state.at = [lon, lat];
   renderInspector();
   document.body.classList.add('inspecting'); document.body.classList.remove('sheet');
@@ -1116,7 +1134,7 @@ function closeInspector() {
 function renderInspector() {
   const T = state.trace, c = state.cell, h = c == null ? null : D.hexes[c];
   window.__dropInfo = T && {miss: !!T.miss, km: T.len && +(T.len / 1000).toFixed(2), cells: T.cells && T.cells.length,
-                           reaches: T.reaches, cell: h && h.id};
+                           reaches: T.reaches, cell: h && h.id, str: !!T.str, snap: T.snap && Math.round(T.snap)};
   if (!T) return;
   $('ih').textContent = h ? (h.rc && h.rc !== 'unknown' ? `${h.rc[0].toUpperCase() + h.rc.slice(1)} risk cell` : 'Cell') : 'Outside the cells';
   $('iid').textContent = h ? `${h.id} · ${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E` : `${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E`;
@@ -1138,7 +1156,7 @@ function renderInspector() {
             `<div><b class="num">${fmt(nb)}</b><span>buildings</span></div>` : '') + `</div>` +
       (M4 ? `<div class="cls">${CLASSES.filter(k => cls[k]).map(k => `<i style="flex:${cls[k]};background:${RC[k]}"></i>`).join('')}</div>` +
             `<div class="fine" style="margin-top:2px">${CLASSES.filter(k => cls[k]).map(k => `${k} ${cls[k]}`).join(' · ')}</div>` : '') +
-      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}Snapped to the nearest reach (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
+      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}Snapped to the nearest reach${T.str ? ` of the 5 m stream network (${STR.name})` : CELLFLOW ? ' of the cell-to-cell drainage' : ''} (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
   }
   // the cell's profile
   if (h) {
@@ -1371,7 +1389,10 @@ try {
     onClick: (info, ev) => {
       if (ev && (ev.rightButton || (ev.srcEvent && ev.srcEvent.button === 2))) return;   // the right button only turns the view
       const pk = dk.pickObject({x: info.x, y: info.y, radius: 2, unproject3D: true});   // only clicks on the tile itself
-      if (pk && pk.coordinate) inspect(pk.coordinate[0], pk.coordinate[1]);
+      if (!pk || !pk.coordinate) return;
+      // a click on (or a few pixels from) a water line follows that line, whichever network is nearer otherwise
+      const ln = state.mode === 'terrain' && dk.pickObject({x: info.x, y: info.y, radius: 8, layerIds: ['gstreams-core', 'streams-core']});
+      inspect(pk.coordinate[0], pk.coordinate[1], ln ? {net: ln.layer.id === 'gstreams-core' && NET_STR ? 'str' : 'own'} : {});
     },
     onHover: ({object, layer, x, y, index}) => {
       if (!object || !layer || layer.id.startsWith('terrain') || layer.id === 'buildings') { tip.style.display = 'none'; return; }
@@ -1614,7 +1635,13 @@ $('follow').addEventListener('click', () => { FLY.on = !FLY.on; if (!FLY.on) sto
 $('reset').addEventListener('click', resetView);
 $('ix').addEventListener('click', closeInspector);
 $('sheetbtn').addEventListener('click', () => document.body.classList.toggle('sheet'));
-// Keys: R reset, Space play/pause, 2 and 3 the view, Esc closes. Never while typing, never with Cmd/Ctrl/Alt (Cmd+R reloads).
+function setPanels(on) {                             // off: more map. The rail goes, the legend and the cell card shrink
+  document.body.classList.toggle('mapfirst', !on);
+  const b = $('panels'); b.textContent = `Panels: ${on ? 'on' : 'off'}`; b.setAttribute('aria-pressed', on);
+  layout();
+}
+$('panels').addEventListener('click', () => setPanels(document.body.classList.contains('mapfirst')));
+// Keys: R reset, H panels, 2 and 3 the view, Esc closes. Never while typing, never with Cmd/Ctrl/Alt (Cmd+R reloads).
 addEventListener('keydown', ev => {
   const t = ev.target, tag = t && t.tagName;
   if (ev.key === 'Escape') {
@@ -1627,6 +1654,7 @@ addEventListener('keydown', ev => {
   if ((t && t.isContentEditable) || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(t.type))) return;
   const k = ev.key.toLowerCase();
   if (k === 'r') resetView();
+  else if (k === 'h') setPanels(document.body.classList.contains('mapfirst'));
   else if (k === '2') setDim('2d');
   else if (k === '3') setDim('3d');
 });
