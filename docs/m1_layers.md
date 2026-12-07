@@ -92,11 +92,22 @@ RUN_MODE=prod .venv/bin/python src/m1_vector/publish_m1.py --only waterways --up
 - **Waterways are kept whole**; lines that intersect the area are not cut. `width_m` = middle of the TOP10NL width class (half the limit for `< x`, the limit for `> x`); empty for the 59,888 dry ditches, which have no class. Culverts, covered and dry ditches are kept (water still flows there).
 - **Waterbodies are clipped to the area** (6 Dec 2026): unclipped, TOP10NL sea and big-lake polygons reached far outside it (one `zee` polygon alone was 6,530 km2; total 15,552 km2 against a 9,629 km2 area). The boundary cut 286 polygons, 52 of them into MultiPolygon (ids stay unique). The Golden Tile sample was built before this rule and is unclipped.
 
-## Known caveats
+## Licences and attribution
 
+| Source | Products | Licence | Attribution |
+|---|---|---|---|
+| CBS (Vierkantstatistieken 100 m, Wijken en Buurten) | `population_100m`, `randstad_land` | CC BY 4.0 | Bron: CBS |
+| 3D BAG (tudelft3d / 3DGI) | `buildings`, `bronze/bag3d_lod13` | CC BY 4.0 | 3D BAG by tudelft3d and 3DGI |
+| Kadaster BRT TOP10NL (PDOK) | `waterways`, `waterbodies` | CC BY 4.0 | Bron: Kadaster / BRT TOP10NL |
+| OpenStreetMap | `services`, `green_public`, `road_graph`, `landuse` | ODbL 1.0 | © OpenStreetMap contributors |
+| OSM + CBS | `hospital_drive` | ODbL 1.0 (OSM) + CC BY 4.0 (CBS) | both lines above |
+
+The licence of every product is also in its `product.json`.
+
+## Known caveats
 - **3D BAG heights:** 63 buildings are above 150 m and 3 above 300 m (777, 571, 316 m). Two groups: 3D BAG errors (777 m Amsterdam, 571 and 235 m Hoeksche Waard, 316 m Rotterdam, 246 m Gouda; the tallest building in the Netherlands is about 215 m) and real structures registered as BAG panden (Gerbrandy tower in IJsselstein 221 m, an Amsterdam chimney 173 m, wind turbines in Dronten ~169 m with 29 m2 footprints). Kept as delivered; downstream: drop `footprint_m2 < 50 and height_m > 100`, cap at 220 m.
 - `leisure=garden` without `access=private` stays in green_public (OSM tagging limit).
-- CBS Wijken en Buurten is not listed in `docs/ATTRIBUTIONS.md` (to be confirmed by M0).
+- CBS Wijken en Buurten (used for `randstad_land`) still has to be added to `docs/ATTRIBUTIONS.md`.
 - `config.py` and `fetch_aoi.py` are from the first stage (Utrecht municipality boundary) and are superseded by `build_aoi.py`.
 - The first uploads used a local copy of the longer timeouts (4 MB chunks, 6 retries) that were added to `lake.py` afterwards (Issue #10); the values are identical.
 
