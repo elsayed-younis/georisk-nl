@@ -1,35 +1,78 @@
 {
-  "stage": "sample",
-  "name": "utrecht_golden_tile",
+  "stage": "prod",
+  "name": "randstad_v1.0",
   "approved_by": "M0",
-  "approved_on": "2026-12-06",
+  "approved_on": "2026-12-07",
   "products": {
     "h3_cells": {
       "container": "gold",
-      "prefix": "samples/master/h3_cells/run_id=20261128T112439064Z-527a/",
-      "run_id": "20261128T112439064Z-527a",
+      "prefix": "master/h3_cells/run_id=20261207T002131823Z-a662/",
+      "run_id": "20261207T002131823Z-a662",
       "file": "h3_cells.parquet"
     },
     "master_table": {
       "container": "gold",
-      "prefix": "samples/master/master_table/run_id=20261206T004924396Z-89a9/",
-      "run_id": "20261206T004924396Z-89a9",
-      "supersedes_run_id": "20261128T113713728Z-0464",
+      "prefix": "master/master_table/run_id=20261207T002132383Z-38b2/",
+      "run_id": "20261207T002132383Z-38b2",
       "file": "master_table.parquet"
     },
     "building_cell_map": {
       "container": "gold",
-      "prefix": "samples/master/building_cell_map/run_id=20261128T112442935Z-b034/",
-      "run_id": "20261128T112442935Z-b034",
+      "prefix": "master/building_cell_map/run_id=20261207T002133037Z-81b6/",
+      "run_id": "20261207T002133037Z-81b6",
       "file": "building_cell_map.parquet"
     },
     "final_livability_table": {
       "container": "gold",
-      "prefix": "samples/risk/final_livability_table/run_id=20261206T004951268Z-d3b6/",
-      "run_id": "20261206T004951268Z-d3b6",
+      "prefix": "risk/final_livability_table/run_id=20261207T002137946Z-6aaf/",
+      "run_id": "20261207T002137946Z-6aaf",
       "model_version": "cad694784ec4468b",
-      "supersedes_run_id": "20261203T014002785Z-ed24",
       "file": "final_livability_table.parquet"
+    }
+  },
+  "sample": {
+    "name": "utrecht_golden_tile",
+    "products": {
+      "h3_cells": {
+        "container": "gold",
+        "prefix": "samples/master/h3_cells/run_id=20261128T112439064Z-527a/",
+        "run_id": "20261128T112439064Z-527a",
+        "file": "h3_cells.parquet"
+      },
+      "master_table": {
+        "container": "gold",
+        "prefix": "samples/master/master_table/run_id=20261206T004924396Z-89a9/",
+        "run_id": "20261206T004924396Z-89a9",
+        "supersedes_run_id": "20261128T113713728Z-0464",
+        "file": "master_table.parquet"
+      },
+      "building_cell_map": {
+        "container": "gold",
+        "prefix": "samples/master/building_cell_map/run_id=20261128T112442935Z-b034/",
+        "run_id": "20261128T112442935Z-b034",
+        "file": "building_cell_map.parquet"
+      },
+      "final_livability_table": {
+        "container": "gold",
+        "prefix": "samples/risk/final_livability_table/run_id=20261206T004951268Z-d3b6/",
+        "run_id": "20261206T004951268Z-d3b6",
+        "model_version": "cad694784ec4468b",
+        "supersedes_run_id": "20261203T014002785Z-ed24",
+        "file": "final_livability_table.parquet"
+      },
+      "flow_paths": {
+        "container": "gold",
+        "prefix": "samples/hydro/flow_paths/run_id=20261207T004256447Z-e6dd/",
+        "run_id": "20261207T004256447Z-e6dd",
+        "file": "flow_paths_4326.geojson",
+        "parquet": "flow_paths.parquet"
+      },
+      "outlets": {
+        "container": "gold",
+        "prefix": "samples/hydro/outlets/run_id=20261207T004300703Z-5b4c/",
+        "run_id": "20261207T004300703Z-5b4c",
+        "file": "outlets.parquet"
+      }
     }
   }
 }
