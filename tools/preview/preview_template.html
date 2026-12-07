@@ -756,6 +756,12 @@ function layers() {
     sizeUnits: 'meters', getSize: d => d[2] === 'hospital' ? 190 : 130, sizeMinPixels: 15, sizeMaxPixels: 36,
     pickable: true, autoHighlight: true, highlightColor: [255, 255, 255, 70], alphaCutoff: 0.05,
     parameters: {depthTest: false}, updateTriggers: {getPosition: [e, state.dim, state.mode, U]}})));
+  if (state.cell != null) {            // the selected cell: a ring that stays visible at any zoom and over any colour
+    const c = state.cell, [x, y] = HEXC[c], z = state.mode === 'terrain' ? zMeshAt(x, y) * e + lift() + 6 : hexTop(c) + 4;
+    for (const [id, col, w] of [['selring-edge', [12, 13, 14, 230], 7], ['selring', [210, 176, 122, 255], 3]])   // dark edge: reads on pale cells
+      L.push(new ScatterplotLayer({id, data: [c], getPosition: [x, y, z], getRadius: 240, radiusUnits: 'meters', radiusMinPixels: 24,
+        filled: false, stroked: true, getLineColor: col, lineWidthUnits: 'pixels', getLineWidth: w, parameters: {depthTest: false}}));
+  }
   if (state.trace && !state.trace.miss) L.push(...traceLayers());
   for (const id of KEPT.keys()) if (!USED.has(id)) KEPT.delete(id);
   return L;
