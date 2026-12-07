@@ -140,7 +140,7 @@ page loads the squares in view once the camera is close enough:
 
 ```bash
 python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet \
-    --clip-run-dir run_dir      # waterways cut to the cells: no line on the dark outside
+    --clip-run-dir run_dir      # waterways cut to the cells, buildings outside them left out
 python tools/preview/build_preview.py ... --chunks chunks/index.json --waterbodies waterbodies.parquet
 python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --open georisk_randstad.html
 ```

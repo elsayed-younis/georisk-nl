@@ -67,7 +67,7 @@ def roof_colours(src, geoms, box28992):
     return roof
 
 
-def write_buildings(path, out, size_m, min_m2, aerial=None):
+def write_buildings(path, out, size_m, min_m2, aerial=None, cells=None):
     bd = gpd.read_parquet(path, columns=["height_m", "geometry"])
     assert bd.crs.to_epsg() == 28992
     total = len(bd)
@@ -76,6 +76,11 @@ def write_buildings(path, out, size_m, min_m2, aerial=None):
     keep = ~shapely.is_empty(geoms) & (shapely.get_type_id(geoms) == 3)
     geoms, heights = geoms[keep], bd.height_m.values[keep]
     del bd
+    if cells is not None:                        # a part belongs to the area when its centre is in one of the cells
+        inside = np.zeros(len(geoms), bool)
+        inside[shapely.STRtree(cells).query(shapely.centroid(geoms), predicate="intersects")[0]] = True
+        print(f"buildings: {int((~inside).sum())} parts outside the cells left out", flush=True)
+        geoms, heights = geoms[inside], heights[inside]
     print(f"buildings: {total} in the table, {len(geoms)} parts to draw (>= {min_m2:g} m2, with a height)", flush=True)
     b = shapely.bounds(geoms)
     files, parts = [], 0
@@ -165,8 +170,8 @@ def main():
     ap.add_argument("--buildings", help="silver/vector/buildings parquet (EPSG:28992, height_m)")
     ap.add_argument("--waterways", help="silver/water/waterways parquet (EPSG:28992 lines)")
     ap.add_argument("--aerial", help="RGB mosaic (EPSG:28992) from fetch_luchtfoto.py: one roof colour per building part")
-    ap.add_argument("--clip-run-dir", help="output folder of aoi_run.py: waterways are cut to its cells, so no line is "
-                    "drawn outside the study area")
+    ap.add_argument("--clip-run-dir", help="output folder of aoi_run.py: waterways are cut to its cells and buildings "
+                    "outside them are left out, so nothing is drawn outside the study area")
     ap.add_argument("--min-building-m2", type=float, default=30.0)
     ap.add_argument("--building-square-m", type=float, default=4000.0)
     ap.add_argument("--waterway-square-m", type=float, default=8000.0)
@@ -175,14 +180,16 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     idx_path = out / "index.json"
     index = json.loads(idx_path.read_text()) if idx_path.exists() else {}
+    cells = area_cells(a.clip_run_dir) if a.clip_run_dir else None
     if a.waterways:
         for old in out.glob("w_*.bin"):                                # squares that no longer hold a line must go
             old.unlink()
-        index["waterways"] = write_waterways(a.waterways, out, a.waterway_square_m,
-                                             area_cells(a.clip_run_dir) if a.clip_run_dir else None)
+        index["waterways"] = write_waterways(a.waterways, out, a.waterway_square_m, cells)
         idx_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     if a.buildings:
-        index["buildings"] = write_buildings(a.buildings, out, a.building_square_m, a.min_building_m2, a.aerial)
+        for old in out.glob("b_*.bin"):                                # squares that no longer hold a part must go
+            old.unlink()
+        index["buildings"] = write_buildings(a.buildings, out, a.building_square_m, a.min_building_m2, a.aerial, cells)
         idx_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     size = sum(f.stat().st_size for f in out.iterdir()) / 1e6
     print(f"{idx_path}: {', '.join(f'{k} {len(v['files'])} files' for k, v in index.items())}; {size:.0f} MB in all")
