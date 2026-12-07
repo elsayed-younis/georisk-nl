@@ -189,6 +189,7 @@ python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --o
   range for the active indicator (for the risk class: the livability score behind it), the top 10 cells worst first
   (ties: residents, then h3_id, with a tie note), a search by h3_id prefix, and a CSV export of the passing cells.
   A missing value is never 0: a range leaves such cells out and the CSV keeps the field empty.
+  `build_preview.py --no-analytics` builds a page without the drawer and its button; the legend filter stays.
 - **H3 opacity (Overlays):** below 100 % the cells are a film over the ground photo and the buildings. At 100 %, or
   with `Height: value`, they are the plain columns on the dark backdrop.
 - **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a

@@ -63,6 +63,8 @@ def args():
                                                               "(same DTM, photo and --tile-chunks as when they were written)")
     ap.add_argument("--tile-chunks", type=int, default=CHUNKS, help="--tiles-out: chunks per side (a larger area needs more)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
+    ap.add_argument("--no-analytics", action="store_true", help="leave the Analytics drawer (filters, top cells, CSV "
+                    "export) out of the page")
     ap.add_argument("--streams-dir", help="output folder of run_terrain_flow for a part of the area (flow_paths.parquet, "
                     "outlets.parquet): its 5 m stream network and outlets are drawn on top, as their own overlay")
     ap.add_argument("--streams-run-id", default="", help="run_id of gold/hydro/flow_paths behind --streams-dir")
@@ -657,7 +659,7 @@ def main():
         "bld": bld, "ztop": ztop, "chunks": chunks,
         # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
         "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note", "terrain_note")},
-        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams,
+        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams, "noAnalytics": a.no_analytics,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],

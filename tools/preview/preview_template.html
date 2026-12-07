@@ -1532,7 +1532,9 @@ function csvText() {                               // the passing cells; a missi
   return rows.join('\n') + '\n';
 }
 window.__csv = csvText;
+if (D.noAnalytics) $('ana').remove();              // built with --no-analytics: no drawer, no button
 function setAnalytics(on) {
+  if (D.noAnalytics) on = false;
   if (A.open === on) return;
   A.open = on; document.body.classList.toggle('analytics', on);
   if (on && NARROW) { document.body.classList.remove('sheet'); if (document.body.classList.contains('inspecting')) closeInspector(); }
@@ -1558,7 +1560,7 @@ $('drawer').addEventListener('click', ev => {
   if (ev.target.closest('[data-clear]')) clearFilter();
 });
 $('ax').addEventListener('click', () => setAnalytics(false));
-$('ana').addEventListener('click', () => setAnalytics(!A.open));
+if (!D.noAnalytics) $('ana').addEventListener('click', () => setAnalytics(!A.open));
 
 // ---- controls -------------------------------------------------------------------------------------------------------
 function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); chunkSoon(); writeHash(); }
@@ -1577,7 +1579,7 @@ function syncUI() {
   const bl = document.querySelector('#ovl input[data-o="bld"]');
   if (bl) { const off = state.ovl.bld && !bldShown(); bl.closest('label').classList.toggle('muted', off);
             bl.closest('label').title = off ? 'Hidden while the ground shows elevation. Switch Ground to photo to see the buildings.' : BLD_TITLE; }
-  $('ana').classList.toggle('on', A.open);
+  if (!D.noAnalytics) $('ana').classList.toggle('on', A.open);
   document.documentElement.style.setProperty('--th', $('tools').offsetHeight + 'px');
 }
 // Layout follows the window: the phone/desktop switch, the legend, the tool bar height and the deck viewport.
