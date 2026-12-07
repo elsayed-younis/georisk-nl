@@ -109,3 +109,18 @@ def test_qa_rejects_non_neighbour():
 def test_rejects_wrong_resolution():
     with pytest.raises(ValueError):
         terrain_stats(np.zeros((2, 2)), from_origin(0, 0, 5, 5), [h3.cell_to_parent(CENTER, 8)])
+
+
+def test_publish_gate_covers_every_burned_input(tmp_path, monkeypatch):
+    """--publish stops before reading anything if an input that is burned into the DTM is not a published run:
+    the waterbodies count like the waterways."""
+    from src.m3_fusion import run_terrain_flow as rtf
+
+    monkeypatch.setenv("RUN_MODE", "sample")
+    base = ["--dtm", "dtm.tif", "--out", str(tmp_path), "--publish", "--dtm-run-id", "dtm-run",
+            "--waterways", "w.parquet", "--waterways-run-id", "ways-run", "--waterbodies", "b.parquet"]
+    with pytest.raises(SystemExit, match="not published silver runs"):
+        rtf.main(base)                                              # waterbodies given without a run id
+    with pytest.raises(SystemExit, match="local:abc"):
+        rtf.main(base + ["--waterbodies-run-id", "local:abc"])
+    assert not list(tmp_path.iterdir())                             # nothing was written
