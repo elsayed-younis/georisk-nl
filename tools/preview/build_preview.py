@@ -40,7 +40,7 @@ CHUNKS = 8                # --tiles-out: CHUNKS x CHUNKS terrain chunks, each wi
 CHUNK_LODS = (512, 1024, 2048, 4096)   # texture sizes per chunk; 4096 over ~3 km is ~0.75 m
 AERIAL_K = 2              # aerial photo texture is this many times finer than the relief texture (3 m, 8K)
 TEX_MAX = 4096           # longest texture side: 4K, and the WebGL texture limit every phone supports
-MESH_MAX = 1400          # mesh grid cells along the long side (~17 m on the golden DTM; desktop target)
+MESH_MAX = 2048          # mesh grid cells along the long side (~12 m on the golden DTM; the page's RTIN grid is 2049)
 PALETTE = [              # polders (0..0.8): deep olive -> moss -> sage -> khaki; ridge (0.8..1): heath -> sand
     (0.00, (38, 66, 46)), (0.18, (72, 104, 62)), (0.36, (122, 140, 84)),
     (0.58, (168, 162, 108)), (0.80, (196, 184, 138)), (0.90, (178, 154, 112)), (1.00, (222, 206, 172)),
@@ -55,6 +55,7 @@ def args():
     ap.add_argument("--deck", required=True, help="deck.gl 8.9.36 dist.min.js (npm pack deck.gl@8.9.36)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="Utrecht golden tile")
+    ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
@@ -512,7 +513,9 @@ def main():
         og = gpd.read_parquet(op).to_crs(4326)
         outlets = [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
                     "a": round(float(fa) / 1e6, 2)} for g, o, fa in zip(og.geometry, og.strahler_order, og.flow_acc_m2)]
-    sources = {"flow_paths": "M3 gold/hydro/flow_paths (local run)", "dtm": "AHN DTM 5 m",
+    flow_src = json.loads((run / "product_flow_paths.json").read_text()).get("source_id") or {}
+    sources = {"flow_paths": a.flow_run_id or "local run, not published", "dtm": flow_src.get("dtm") or "AHN DTM 5 m",
+               "waterways": flow_src.get("waterways"), "waterbodies": flow_src.get("waterbodies"),
                "m4": a.livability_run_id or None, "master_table": source_run(a.master_table),
                "services": source_run(a.services), "green_public": source_run(a.green)}
     if a.aerial:

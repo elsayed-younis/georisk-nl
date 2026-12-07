@@ -109,8 +109,12 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
 
 ## Performance
 
-- **Terrain mesh:** adaptive (RTIN): triangles are split only where the surface is more than 0.2 m off their plane,
-  about 470k vertices instead of 1.72M. Built in the browser at load (~0.4 s).
+- **Terrain mesh:** adaptive (RTIN) on a 12 m grid of the 5 m DTM: triangles are split only where the surface is more
+  than 0.3 m off their plane, about 470k vertices instead of 3.9M. Built in the browser at load.
+- **Buildings by size:** the building mesh is ordered from the largest building to the smallest, and a view draws only
+  those that still cover about a pixel (`LodMeshLayer`, in half-zoom steps). The overview of the whole tile draws 8 % of
+  the 3.5 million building triangles, zoom 12 about 40 %, zoom 13 and closer all of them. At 4K in headless Chrome the
+  overview went from 23 to 60 fps; the close city view is unchanged.
 - **Water:** all drops of a stream network are one `DropsLayer` pass (a TripsLayer with a repeating trail) instead of
   one pass per drop.
 - **Benchmark:** `NODE_PATH=data/m3/preview/node/node_modules node tools/preview/bench.js <preview.html>` measures

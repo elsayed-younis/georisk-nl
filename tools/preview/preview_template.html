@@ -428,7 +428,7 @@ const src = D.sources || {};
 $('foot').innerHTML =
   `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>` +
   `<details><summary style="cursor:pointer;color:var(--muted)">Sources and licences</summary><p style="margin-top:6px">Data: AHN (CC0) · BGT/TOP10NL water (CC BY 4.0) · CBS population (CC BY 4.0) · 3D BAG (CC BY 4.0) · OpenStreetMap contributors (ODbL) · Copernicus.${src.aerial ? ' Aerial photo: ' + src.aerial + '.' : ''}` +
-  ` Runs: M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
+  ` Runs: flow paths ${src.flow_paths || '–'} · DTM ${src.dtm || '–'} · waterways ${src.waterways || '–'} · waterbodies ${src.waterbodies || '–'} · M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
 
 // ---- geometry helpers -----------------------------------------------------------------------------------------------
 const ex = () => state.dim === '2d' ? 0.02 : state.ex;
@@ -471,7 +471,7 @@ let MGRID = null, TCH = null, TWALL = null;
 const TL = D.tiles && location.protocol !== 'file:' && !LOWQ ? D.tiles : null;
 // Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
 // metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
-const ERR = LOWQ ? 0.6 : 0.2;
+const ERR = LOWQ ? 0.6 : 0.3;
 const MESH = (() => {
   const g0 = Float32Array.from(new Int16Array(Uint8Array.from(atob(D.grid), c => c.charCodeAt(0)).buffer), v => v / 100);
   MGRID = {g: g0, gw: D.gw, gh: D.gh, b: D.gbounds};
@@ -593,6 +593,15 @@ function keep(id, deps, make) {
 }
 // A TripsLayer whose trail repeats every `period`: one pass draws every drop along a stream, where a plain
 // TripsLayer needs one full pass per drop.
+// A mesh layer that draws only the first `drawCount` indices of its mesh (the building mesh is ordered by size).
+class LodMeshLayer extends SimpleMeshLayer {
+  draw(opts) {
+    const m = this.state.model;
+    if (m && this.props.drawCount) m.setVertexCount(this.props.drawCount);
+    super.draw(opts);
+  }
+}
+LodMeshLayer.layerName = 'LodMeshLayer';
 class DropsLayer extends TripsLayer {
   getShaders() {
     const sh = super.getShaders();
@@ -649,8 +658,8 @@ function layers() {
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
-    if (BMESH && bldShown()) L.push(keep('buildings', [BMESH_K, state.ground], () => new SimpleMeshLayer({
-      id: 'buildings', data: TERRAIN, mesh: BMESH, getPosition: d => d.p, getColor: [228, 223, 214],
+    if (BMESH && bldShown() && (BLDN = bldCount())) L.push(keep('buildings', [BMESH_K, state.ground, BLDN], () => new LodMeshLayer({
+      id: 'buildings', data: TERRAIN, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
       texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
       material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
   }
@@ -716,11 +725,18 @@ async function loadBuildings() {
   const ground = new Float32Array(NV), rel = new Float32Array(NV), idx = new Uint32Array(totT * 3 + wallV / 4 * 6);
   const X = q => (W + q / 65535 * (E - W) - LON0) * MX, Y = q => (N - q / 65535 * (N - S) - LAT0) * MY;
   const lonQ = q => W + q / 65535 * (E - W), latQ = q => N - q / 65535 * (N - S);
+  const side = new Float32Array(n), i0 = new Uint32Array(n + 1);   // per building: footprint size (m) and its index range
   let v = 0, k = 0, qv = 0, qt = 0;
   for (let b = 0; b < n; b++) {
     const nv = nV[b], ne = nExt[b], h = hdm[b] / 10;
-    let g = Infinity;
-    for (let j = 0; j < ne; j++) g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
+    i0[b] = k;
+    let g = Infinity, x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+    for (let j = 0; j < ne; j++) {
+      g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
+      const bx = X(Q[(qv + j) * 2]), by = Y(Q[(qv + j) * 2 + 1]);
+      x0b = Math.min(x0b, bx); x1b = Math.max(x1b, bx); y0b = Math.min(y0b, by); y1b = Math.max(y1b, by);
+    }
+    side[b] = Math.max(x1b - x0b, y1b - y0b, h);    // what the building spans on screen: its footprint, or its height
     const roof0 = v;
     const ru = ((2 * b) % AW + 0.5) / AW, rv = (Math.floor(2 * b / AW) + 0.5) / AH;
     const wu = ((2 * b + 1) % AW + 0.5) / AW, wv = (Math.floor((2 * b + 1) / AW) + 0.5) / AH;
@@ -747,6 +763,14 @@ async function loadBuildings() {
     }
     qv += nv; qt += nTri[b] * 3;
   }
+  i0[n] = k;
+  // Level of detail: the indices are re-ordered from the largest building to the smallest, so the first N indices are
+  // the N biggest. A far view draws only the buildings that still cover a pixel or two (LodMeshLayer, bldCount()).
+  const order = Array.from({length: n}, (_, b) => b).sort((a, b) => side[b] - side[a]);
+  const sorted = new Uint32Array(k), LOD_SIDE = new Float32Array(n), LOD_END = new Uint32Array(n);
+  let w = 0;
+  order.forEach((b, r) => { sorted.set(idx.subarray(i0[b], i0[b + 1]), w); w += i0[b + 1] - i0[b]; LOD_SIDE[r] = side[b]; LOD_END[r] = w; });
+  idx.set(sorted);
   let tex = null;
   if (RGB) {                                        // roof: the photo colour, lifted a little; walls: paler and greyer
     const cv = document.createElement('canvas'); cv.width = AW; cv.height = AH;
@@ -758,7 +782,7 @@ async function loadBuildings() {
     }
     cv.getContext('2d').putImageData(im, 0, 0); tex = cv;
   }
-  BLD = {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n};
+  BLD = {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END};
   placeBuildings();
 }
 function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
@@ -771,6 +795,20 @@ function placeBuildings() {                         // z = ground x relief + rea
   BMESH_K++;
   draw();
 }
+
+// How many indices of the size-ordered building mesh a view needs: buildings smaller than ~1.3 screen pixels are left out.
+// At street level that is all of them; in the overview of the whole tile it is a few per cent of the triangles.
+function bldCount() {
+  if (!BLD) return 0;
+  const zq = Math.floor(VS.zoom * 2) / 2;           // in half-zoom steps, so the level changes rarely while zooming
+  const min = 1.3 * 40075016.686 * Math.cos(VS.latitude * Math.PI / 180) / (512 * Math.pow(2, zq));
+  let lo = 0, hi = BLD.n;                           // LOD_SIDE is descending: first rank whose side is below the limit
+  while (lo < hi) { const m = (lo + hi) >> 1; if (BLD.LOD_SIDE[m] >= min) lo = m + 1; else hi = m; }
+  return lo ? BLD.LOD_END[lo - 1] : 0;
+}
+let BLDN = -1;
+function bldLodSoon() { if (BLD && bldShown() && groundOn() && bldCount() !== BLDN) draw(); }
+window.__bld = () => BLD && ({buildings: BLD.n, indices: BLD.idx.length, drawn: BLDN});
 
 // ---- ground photo on demand: every chunk loads the texture size its place on screen needs --------------------------
 const LODS = {active: 0, last: 0};
@@ -1235,7 +1273,7 @@ function furniture() {
   $('sbar').style.width = Math.round(nice / mpp) + 'px';
   $('slab').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
   $('north').style.transform = `rotate(${-VS.bearing}deg)`;
-  lodSoon();
+  lodSoon(); bldLodSoon();
 }
 
 // ---- analytics drawer -----------------------------------------------------------------------------------------------
