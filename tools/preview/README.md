@@ -137,7 +137,8 @@ Millions of buildings do not fit in a page, so `aoi_chunks.py` cuts them into sq
 page loads the squares in view once the camera is close enough:
 
 ```bash
-python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet
+python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet \
+    --clip-run-dir run_dir      # waterways cut to the cells: no line on the dark outside
 python tools/preview/build_preview.py ... --chunks chunks/index.json --waterbodies waterbodies.parquet
 python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --open georisk_randstad.html
 ```

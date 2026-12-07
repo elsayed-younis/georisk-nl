@@ -99,11 +99,45 @@ def write_buildings(path, out, size_m, min_m2, aerial=None):
     return {"files": files, "n": parts, "total": total, "run_id": source_run(path), "square_m": size_m, "rgb": bool(photo)}
 
 
-def write_waterways(path, out, size_m):
+def area_cells(run_dir):
+    """The cells of a study area that have a height (what the page draws as ground), as EPSG:28992 polygons."""
+    import h3
+    import pandas as pd
+
+    ct = pd.read_parquet(Path(run_dir) / "terrain_columns.parquet", columns=["h3_id", "dem_mean_m"])
+    to28992 = pyproj.Transformer.from_crs(4326, 28992, always_xy=True)
+    polys = []
+    for c in ct.h3_id[ct.dem_mean_m.notna()]:
+        lat, lng = np.asarray(h3.cell_to_boundary(c)).T
+        polys.append(shapely.Polygon(np.c_[to28992.transform(lng, lat)]))
+    return np.asarray(polys, dtype=object)
+
+
+def clip_to_cells(geoms, cells, size_m):
+    """Lines cut to the cells, square by square (one union of all cells would be slow to cut against)."""
+    tree = shapely.STRtree(cells)
+    c = shapely.centroid(geoms)
+    b = shapely.bounds(geoms)
+    out = []
+    for g in groups(shapely.get_x(c), shapely.get_y(c), size_m).values():
+        hit = tree.query(shapely.box(b[g, 0].min(), b[g, 1].min(), b[g, 2].max(), b[g, 3].max()))
+        if not len(hit):
+            continue
+        cut = shapely.get_parts(shapely.intersection(geoms[g], shapely.union_all(cells[hit])))
+        out.append(cut[(shapely.get_type_id(cut) == 1) & ~shapely.is_empty(cut)])
+    return np.concatenate(out) if out else geoms[:0]
+
+
+def write_waterways(path, out, size_m, cells=None):
     ww = gpd.read_parquet(path, columns=["geometry"])
     assert ww.crs.to_epsg() == 28992
     geoms = shapely.simplify(ww.geometry.values, 1.5)
     geoms = shapely.get_parts(geoms)                                   # MultiLineString -> its lines
+    if cells is not None:                                              # nothing drawn on the dark outside
+        km0 = float(shapely.length(geoms).sum()) / 1000
+        geoms = clip_to_cells(geoms[(shapely.get_type_id(geoms) == 1) & ~shapely.is_empty(geoms)], cells, size_m)
+        print(f"waterways: {km0:.0f} km in the table, {float(shapely.length(geoms).sum()) / 1000:.0f} km inside the cells",
+              flush=True)
     geoms = geoms[(shapely.get_type_id(geoms) == 1) & ~shapely.is_empty(geoms)]
     npts = shapely.get_num_points(geoms)
     geoms, npts = geoms[(npts >= 2) & (npts <= 65535)], npts[(npts >= 2) & (npts <= 65535)]
@@ -131,6 +165,8 @@ def main():
     ap.add_argument("--buildings", help="silver/vector/buildings parquet (EPSG:28992, height_m)")
     ap.add_argument("--waterways", help="silver/water/waterways parquet (EPSG:28992 lines)")
     ap.add_argument("--aerial", help="RGB mosaic (EPSG:28992) from fetch_luchtfoto.py: one roof colour per building part")
+    ap.add_argument("--clip-run-dir", help="output folder of aoi_run.py: waterways are cut to its cells, so no line is "
+                    "drawn outside the study area")
     ap.add_argument("--min-building-m2", type=float, default=30.0)
     ap.add_argument("--building-square-m", type=float, default=4000.0)
     ap.add_argument("--waterway-square-m", type=float, default=8000.0)
@@ -140,7 +176,10 @@ def main():
     idx_path = out / "index.json"
     index = json.loads(idx_path.read_text()) if idx_path.exists() else {}
     if a.waterways:
-        index["waterways"] = write_waterways(a.waterways, out, a.waterway_square_m)
+        for old in out.glob("w_*.bin"):                                # squares that no longer hold a line must go
+            old.unlink()
+        index["waterways"] = write_waterways(a.waterways, out, a.waterway_square_m,
+                                             area_cells(a.clip_run_dir) if a.clip_run_dir else None)
         idx_path.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
     if a.buildings:
         index["buildings"] = write_buildings(a.buildings, out, a.building_square_m, a.min_building_m2, a.aerial)
