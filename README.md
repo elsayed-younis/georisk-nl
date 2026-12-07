@@ -50,17 +50,11 @@
 
 
 | Question | Answer |
-
 |---|---|
-
 | **What?** | Multi-hazard environmental risk & livability screening platform across 4 Dutch provinces |
-
 | **Why?** | Identify where heat, flood exposure, air pollution, and service gaps overlap with resident populations |
-
 | **Where?** | Randstad: **Noord-Holland, Zuid-Holland, Utrecht, Flevoland** (`8,850.3 km²` land only) |
-
 | **How?** | Cloud-automated Medallion Lakehouse on Azure + native-resolution rasters/vectors fused onto **H3 Resolution 9** |
-
 | **Is it a forecast?** | ❌ No — it is a **transparent screening tool**, not an operational disaster forecast |
 
 
@@ -74,21 +68,13 @@
 
 
 | Metric | Verified Production Value |
-
 |---|---|
-
 | 📏 **Land Area (AOI)** | **8,850.3 km²** (`EPSG:28992`, 4 provinces, land-only) |
-
 | 👥 **Population Covered** | **8,537,225 residents** across `139,003` CBS 100 m squares |
-
 | 🏠 **3D Buildings** | **4,297,918 buildings** (`3D BAG LoD 1.3`, real `height_m`) |
-
 | 🎯 **H3 Analysis Grid** | **103,065 H3 Res-9 cells** across **77 Res-5 processing tiles** |
-
 | 💧 **Water Network** | **69,711 km** waterways (`737,076` lines) + `1,361 km²` waterbodies (`TOP10NL`) |
-
 | 🌳 **Public Green Space** | **960.31 km²** planar-partitioned (`0` geometric overlaps) |
-
 | 🛣️ **Drive Network** | **292,349 nodes** & **688,776 edges** (`88.8%` population within 15 min of 49 emergency hospitals) |
 
 
@@ -148,19 +134,12 @@
 
 
 | Domain | Indicators | Source & Resolution |
-
 |---|---|---|
-
 | 🌊 **Flood & Hydrology** | `bluespot_max_m`, `bluespot_mean_m`, `flow_acc_p90`, 5 m D8 `flow_paths` & `outlets` | AHN5 DTM (`5 m`), TOP10NL (`waterdeel`), ERA5-Land (`9 km`) |
-
 | 🌡️ **Urban Heat** | `lst_mean_c`, `canopy_fraction` *(+ `imperv_frac` flagged `upstream_clms_outage`)* | Landsat/Sentinel-2 via GEE (`30 m`), AHN nDSM (`10 m`), CLMS (`10 m`) |
-
 | 🏭 **Air Quality** | `no2_ugm3`, `pm25_ugm3` | RIVM GCN (`1 km`) |
-
 | 🌳 **Green Space** | `ndvi_mean`, `green_m2_per_capita` (k=1 ring, overlap-free) | Sentinel-2 (`10 m`), OpenStreetMap |
-
 | 🏥 **Service Access** | `svc_hospital_m`, `pop_share_within_15min` (Dijkstra drive time) | OpenStreetMap (`49` vetted emergency hospitals), CBS (`100 m`) |
-
 | 🏘️ **Urban Context** | `pop_total`, `n_buildings`, `mean_height_m`, `built_ratio`, `dem_mean_m`, `downstream_h3_id` | CBS 2024 (`100 m`), 3D BAG LoD 1.3, AHN5 DTM |
 
 
@@ -178,19 +157,12 @@
 
 
 | Module | Scope | Code Folder | Key Docs |
-
 |---|---|---|---|
-
 | **M0 — Architecture & Governance** | Contracts, ADRs (`001–020`), Azure Lakehouse, `release.json` | `src/common/` · `config/` | [`SCHEMA.md`](docs/SCHEMA.md) · [`WORKFLOW.md`](docs/WORKFLOW.md) |
-
 | **M1 — Vector & Networks** | 8 published Silver layers (3D BAG, CBS, OSM, TOP10NL) | `src/m1_vector/` | [`m1_layers.md`](docs/m1_layers.md) |
-
 | **M2 — Rasters & Hydrology** | 13 published COG / PMTiles assets (AHN, GEE, RIVM, ERA5) | `src/m2_raster/` | [`m2_layers.md`](docs/m2_layers.md) · [`m2_prod_design.md`](docs/m2_prod_design.md) |
-
 | **M3 — H3 Spatial Fusion** | `103,065`-cell master table + 5 m burned D8 flow routing | `src/m3_fusion/` | [`m3_fusion.md`](docs/m3_fusion.md) · [`ADR-020.md`](docs/ADRs/ADR-020.md) |
-
 | **M4 — Risk & Livability Scoring** | Multi-domain normalization, completeness gate, model card | `src/m4_risk/` | [`MODEL_CARD.md`](docs/MODEL_CARD.md) · [`m4_m5_handoff.md`](docs/m4_m5_handoff.md) |
-
 | **M5 — Serving, API & Dashboards** | PostGIS + FastAPI + PMTiles + Power BI (`GeoRisk_Pro.end.pbix`) + 3D Explorer | `src/m5_serving/` · `src/m5_api/` · `src/m5_dashboard/` · `tools/preview/` | [`M5_DELIVERY.md`](docs/M5_DELIVERY.md) · [`m5_golden_tile_validation.md`](docs/m5_golden_tile_validation.md) |
 
 
@@ -244,25 +216,15 @@
 
 
 | Source | Publisher | License |
-
 |---|---|---|
-
 | 3D BAG (LoD 1.3) | TU Delft / Kadaster | CC BY 4.0 |
-
 | Vierkantstatistieken 100 m & Wijken en Buurten | CBS (via PDOK) | CC BY 4.0 |
-
 | Bestuurlijke Gebieden & BRT TOP10NL | Kadaster (PDOK) | CC BY 4.0 |
-
 | AHN5 (DTM / DSM) | Rijkswaterstaat / Het Waterschapshuis | CC0 / CC BY 4.0 |
-
 | Sentinel-2 & Landsat 8/9 | ESA / USGS (via Google Earth Engine) | Free & Open |
-
 | ERA5-Land Climate Reanalysis | ECMWF / Copernicus CDS | Copernicus License |
-
 | RIVM GCN Air Quality (`NO₂`, `PM2.5`) | RIVM | CC BY 4.0 |
-
 | OpenStreetMap (Services, Green, Roads) | OSM Contributors | ODbL 1.0 |
-
 | Copernicus HRL Imperviousness | EEA / CLMS *(flagged `upstream_clms_outage`)* | Copernicus License |
 
 
