@@ -368,6 +368,7 @@ $('lede').textContent = 'A screening view of flood and drainage, heat, air quali
 // CELLFLOW: the lines are cell-to-cell drainage from downstream_h3_id (a whole study area), not the 5 m stream network
 const CELLFLOW = !!(D.flow && D.flow.flow_kind === 'cells');
 const FLOW_NAME = CELLFLOW ? 'Cell-to-cell drainage' : 'Water flow paths';
+if (CELLFLOW) state.ovl.outlets = false;            // thousands of low points would bury the overview: off until asked for
 $('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · ${(D.flow && D.flow.terrain_note) || (CELLFLOW ? 'terrain from cell means' : 'AHN 5 m')}`;
 $('stats').innerHTML = [[fmt(D.qa.km), CELLFLOW ? 'km drainage' : 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), CELLFLOW ? 'low points' : 'outlets'],
   [M4 ? fmt(D.hexes.filter(h => h.rc === 'elevated' || h.rc === 'high').length) : '–', 'cells at risk']]
@@ -422,7 +423,7 @@ if (CHK && CHK.waterways) state.ovl.ways = true;
 const BLD_TITLE = "3D layer: the 3D BAG footprints above the preview's size cut-off that have a height. Master table: n_buildings summed over all cells.";
 $('ovl').innerHTML =
   `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}${FLOW_NAME}</span><em>${fmt(D.qa.km)} km</em></label>` +
-  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
+  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" ${CELLFLOW ? '' : 'checked'}><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
   (D.bld || (CHK && CHK.buildings) ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
     `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
   (CHK && CHK.waterways ? `<label class="chk" title="Every mapped ditch, canal and stream (TOP10NL). Loaded for the part in view."><input type="checkbox" data-o="ways" checked><span>${iconSvg(ICON_EXTRA.flow)}Waterways (TOP10NL)</span><em id="wayst">zoom in</em></label>` : '') +
@@ -702,7 +703,7 @@ function layers() {
       id: 'ways-' + f, data: waysData(c.d), _pathType: 'open', getColor: [126, 196, 232, 170], getWidth: 1.4, widthUnits: 'pixels',
       widthMinPixels: 0.8, parameters: U ? ADD_TOP : {depthTest: true, depthMask: false}})));
   const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
-  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
+  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length && (!CELLFLOW || VS.zoom >= 10.5)) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
     id: 'outlets', data: D.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
     radiusUnits: 'pixels', filled: true, getFillColor: [12, 13, 14, 220], stroked: true, getLineColor: [159, 205, 230],
     lineWidthUnits: 'pixels', getLineWidth: 1.5, pickable: true, parameters: {depthTest: false},

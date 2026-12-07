@@ -135,7 +135,8 @@ def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
     return out, int(cut.sum())
 
 
-def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr, CHUNKS: int = CHUNKS) -> dict:
+def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr, CHUNKS: int = CHUNKS,
+                         outside: np.ndarray | None = None) -> dict:
     """Aerial photo as CHUNKS x CHUNKS textures over the mesh extent, each at every size in CHUNK_LODS.
 
     The page draws the terrain as the same chunks and loads, per chunk, the size its place on screen needs. The
@@ -153,6 +154,12 @@ def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr
             px = np.zeros((3, full, full), "uint8")
             reproject(rasterio.band(s, [1, 2, 3]), px, dst_transform=tr, dst_crs="EPSG:4326",
                       resampling=Resampling.bilinear)
+            if outside is not None:                             # outside the study area: dark, like the elevation ground
+                of = np.zeros((full, full), "float32")          # (the service returns white tiles off the coast)
+                reproject(outside.astype("float32"), of, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
+                          dst_crs="EPSG:4326", resampling=Resampling.nearest)
+                om = (of > 0.5).astype("uint8")                 # plain numbers: no no-data value for the warp to drop
+                px[:, om == 1] = 0
             if not px.any():                                    # sea, or outside a land-only mosaic: nothing to show
                 for size in CHUNK_LODS:
                     f = out / str(size) / f"{cx}_{cy}.jpg"
@@ -162,7 +169,10 @@ def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr
             shade = np.ones((full, full), "float32")
             reproject(lit.astype("float32"), shade, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
                       dst_crs="EPSG:4326", resampling=Resampling.bilinear)
-            img = Image.fromarray(np.clip(px.transpose(1, 2, 0) * (shade[..., None] * 1.06), 0, 255).astype("uint8"))
+            rgb = np.clip(px.transpose(1, 2, 0) * (shade[..., None] * 1.06), 0, 255).astype("uint8")
+            if outside is not None:
+                rgb[om == 1] = (17, 22, 24)
+            img = Image.fromarray(rgb)
             for size in CHUNK_LODS:
                 f = out / str(size) / f"{cx}_{cy}.jpg"
                 (img if size == full else img.resize((size, size), Image.LANCZOS)).save(
@@ -309,9 +319,10 @@ def main():
     reproject(dem, d4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
               resampling=Resampling.average, src_nodata=np.nan, dst_nodata=np.nan)
     if a.dim_outside:                                           # keep "no data" as no data: flat and dark, not interpolated
-        out4 = np.zeros((dh, dw), dtype="uint8")
-        reproject(no_data.astype("uint8"), out4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
-                  resampling=Resampling.nearest, dst_nodata=1)
+        of4 = np.ones((dh, dw), dtype="float32")                # plain numbers: with a no-data value the warp drops the 1s
+        reproject(no_data.astype("float32"), of4, src_transform=tr, src_crs=crs, dst_transform=dst_tr,
+                  dst_crs="EPSG:4326", resampling=Resampling.nearest, init_dest_nodata=False)
+        out4 = (of4 > 0.5).astype("uint8")
         d4[out4 == 1] = np.nan
     inside = np.isfinite(d4)
     west, north = dst_tr.c, dst_tr.f
@@ -388,7 +399,7 @@ def main():
             tiles = {"k": a.tile_chunks, "lods": list(CHUNK_LODS), "bounds": [west, g_s, g_e, north]}
         else:
             tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr,
-                                         a.tile_chunks)
+                                         a.tile_chunks, out4 if a.dim_outside else None)
         tiles["dir"] = Path(a.tiles_out).resolve().relative_to(Path(a.out).resolve().parent).as_posix()
 
     def z_mesh(lon, lat):
