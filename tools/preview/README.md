@@ -126,7 +126,25 @@ python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_
 - **Lines:** cell-to-cell drainage from `downstream_h3_id` (a cell drains to its lowest neighbour), drawn where at least
   `--threshold-km2` drains through. They are short and end at local low points. They are **not** the 5 m stream
   network, and the page says so in its footer, its legend and its overlay name.
-- **Not in it yet:** buildings, the aerial photo, and the raw layers (waterways, roads, rasters).
+- **Not in it:** the aerial photo and the raw rasters.
+
+### Buildings and waterways, loaded by view
+
+Millions of buildings do not fit in a page, so `aoi_chunks.py` cuts them into squares, one file per square, and the
+page loads the squares in view once the camera is close enough:
+
+```bash
+python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet
+python tools/preview/build_preview.py ... --chunks chunks/index.json --waterbodies waterbodies.parquet
+python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --open georisk_randstad.html
+```
+
+- **Buildings:** 4 km squares, drawn from zoom 12.6, at most 28 squares at a time, each with the size-ordered level of
+  detail of the Golden Tile build. Footprints under 30 m² or without a height are left out, as before.
+- **Waterways:** every TOP10NL line (ditches, canals, streams) in 8 km squares, drawn from zoom 11.2.
+- **Waterbodies** are painted into the ground texture.
+- The same page works both ways. Opened as a file it shows the cells and says that buildings and waterways need the
+  local server; served, it loads them. Nothing leaves the machine: the server binds to 127.0.0.1.
 - All 103,065 cells with every M4 indicator are in one file of about 79 MB. In headless Chrome it loads in under 2 s
   and draws at the 60 fps cap. The opening view scales with the size of the area.
 

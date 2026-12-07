@@ -57,6 +57,8 @@ def args():
     ap.add_argument("--title", default="Utrecht golden tile")
     ap.add_argument("--outline", help="polygons of the study area (any CRS) for the outline; default: the Golden Tile cells")
     ap.add_argument("--dim-outside", action="store_true", help="darken the ground outside the DTM's data (sea, outside the AOI)")
+    ap.add_argument("--chunks", help="index.json written by aoi_chunks.py (buildings and waterways in files loaded by view; "
+                                     "the folder must sit next to --out, and the page must be served, not opened as a file)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
@@ -172,45 +174,13 @@ def num(v, d=3):
     return None if pd.isna(v) else round(float(v), d)
 
 
-def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None) -> dict:
-    """3D BAG footprints -> compact binary for one extruded mesh built in the browser.
-
-    Per part: vertices (exterior ring, then holes) as uint16 lon/lat over the tile bounds (~0.4 m), roof triangles
-    from a constrained Delaunay triangulation as uint8 local indices, exterior ring length, height in dm.
-    With an aerial photo, one roof colour per part too (mean of 3x3 photo pixels at a point inside the footprint).
-    Everything is gzipped and base64'd; the page inflates it with DecompressionStream.
-    """
-    import gzip
-
+def pack_buildings(geoms, tris, heights, crs, bounds, roof=None):
+    """Binary block of building parts for the page (see encode_buildings): -> (bytes, parts, vertices).
+    Vertices are uint16 lon/lat over `bounds` (west, south, east, north)."""
     import shapely
 
     west, south, east, north = bounds
-    bd = gpd.read_parquet(path)
-    t = pyproj.Transformer.from_crs(4326, bd.crs, always_xy=True)
-    (x0, x1), (y0, y1) = t.transform([west, east], [south, north])
-    bd = bd.cx[min(x0, x1):max(x0, x1), min(y0, y1):max(y0, y1)]
-    bd = bd[(bd.area >= min_m2) & bd.height_m.notna() & (bd.height_m > 0)].explode(index_parts=False)
-    geoms = shapely.simplify(bd.geometry.values, 0.3)
-    keep = ~shapely.is_empty(geoms) & (shapely.get_type_id(geoms) == 3)
-    geoms, heights = geoms[keep], bd.height_m.values[keep]
-    tris = shapely.constrained_delaunay_triangles(geoms)
-    roof = None
-    if aerial:
-        with rasterio.open(aerial) as s:
-            assert s.crs == bd.crs, "aerial photo and buildings must share a CRS"
-            f = max(1, round(2.0 / s.res[0]))           # read at ~2 m: a fine mosaic does not fit in memory
-            img = s.read(out_shape=(3, s.height // f, s.width // f), resampling=Resampling.average)
-            inv = ~(s.transform * s.transform.scale(s.width / img.shape[2], s.height / img.shape[1]))
-        inside_pt = shapely.point_on_surface(geoms)
-        cf, rf = inv * (shapely.get_x(inside_pt), shapely.get_y(inside_pt))
-        acc = np.zeros((3, len(geoms)), "float32")
-        for dr, dc in itertools.product((-1, 0, 1), repeat=2):
-            r = np.clip(rf.astype(int) + dr, 0, img.shape[1] - 1)
-            c = np.clip(cf.astype(int) + dc, 0, img.shape[2] - 1)
-            acc += img[:, r, c]
-        roof = np.round(acc / 9).astype("u1").T
-        del img
-    to4326 = pyproj.Transformer.from_crs(bd.crs, 4326, always_xy=True)
+    to4326 = pyproj.Transformer.from_crs(crs, 4326, always_xy=True)
     qx = lambda lon: np.clip(np.round((lon - west) / (east - west) * 65535), 0, 65535)
     qy = lambda lat: np.clip(np.round((north - lat) / (north - south) * 65535), 0, 65535)
     verts, tri_idx, starts, n_ext, n_tri, hdm, rgb = [], [], [], [], [], [], []
@@ -249,9 +219,51 @@ def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None
         np.concatenate(verts).tobytes(), np.concatenate(tri_idx).tobytes(),
         np.asarray(rgb, "u1").tobytes() if rgb else b"",
     ])
+    return blob, len(starts), nv
+
+
+def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None) -> dict:
+    """3D BAG footprints -> compact binary for one extruded mesh built in the browser.
+
+    Per part: vertices (exterior ring, then holes) as uint16 lon/lat over the tile bounds (~0.4 m), roof triangles
+    from a constrained Delaunay triangulation as uint8 local indices, exterior ring length, height in dm.
+    With an aerial photo, one roof colour per part too (mean of 3x3 photo pixels at a point inside the footprint).
+    Everything is gzipped and base64'd; the page inflates it with DecompressionStream.
+    """
+    import gzip
+
+    import shapely
+
+    west, south, east, north = bounds
+    bd = gpd.read_parquet(path)
+    t = pyproj.Transformer.from_crs(4326, bd.crs, always_xy=True)
+    (x0, x1), (y0, y1) = t.transform([west, east], [south, north])
+    bd = bd.cx[min(x0, x1):max(x0, x1), min(y0, y1):max(y0, y1)]
+    bd = bd[(bd.area >= min_m2) & bd.height_m.notna() & (bd.height_m > 0)].explode(index_parts=False)
+    geoms = shapely.simplify(bd.geometry.values, 0.3)
+    keep = ~shapely.is_empty(geoms) & (shapely.get_type_id(geoms) == 3)
+    geoms, heights = geoms[keep], bd.height_m.values[keep]
+    tris = shapely.constrained_delaunay_triangles(geoms)
+    roof = None
+    if aerial:
+        with rasterio.open(aerial) as s:
+            assert s.crs == bd.crs, "aerial photo and buildings must share a CRS"
+            f = max(1, round(2.0 / s.res[0]))           # read at ~2 m: a fine mosaic does not fit in memory
+            img = s.read(out_shape=(3, s.height // f, s.width // f), resampling=Resampling.average)
+            inv = ~(s.transform * s.transform.scale(s.width / img.shape[2], s.height / img.shape[1]))
+        inside_pt = shapely.point_on_surface(geoms)
+        cf, rf = inv * (shapely.get_x(inside_pt), shapely.get_y(inside_pt))
+        acc = np.zeros((3, len(geoms)), "float32")
+        for dr, dc in itertools.product((-1, 0, 1), repeat=2):
+            r = np.clip(rf.astype(int) + dr, 0, img.shape[1] - 1)
+            c = np.clip(cf.astype(int) + dc, 0, img.shape[2] - 1)
+            acc += img[:, r, c]
+        roof = np.round(acc / 9).astype("u1").T
+        del img
+    blob, n_parts, nv = pack_buildings(geoms, tris, heights, bd.crs, bounds, roof)
     gz = gzip.compress(blob, 9)
-    print(f"buildings: {len(starts)} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
-    return {"n": len(starts), "rgb": bool(rgb), "gz": base64.b64encode(gz).decode()}
+    print(f"buildings: {n_parts} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
+    return {"n": n_parts, "rgb": roof is not None, "gz": base64.b64encode(gz).decode()}
 
 
 def chaikin(xy, rounds=3):
@@ -540,6 +552,13 @@ def main():
         lay = json.loads(aj[0].read_text()).get("layer") if aj else None
         sources["aerial"] = f"PDOK Luchtfoto {lay or ''} (Beeldmateriaal Nederland, CC BY 4.0)"
 
+    chunks = None
+    if a.chunks:
+        chunks = json.loads(Path(a.chunks).read_text())
+        chunks["dir"] = Path(a.chunks).resolve().parent.relative_to(Path(a.out).resolve().parent).as_posix()
+        for k in ("buildings", "waterways"):
+            if chunks.get(k, {}).get("run_id"):
+                sources[k] = chunks[k]["run_id"]
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
@@ -550,7 +569,7 @@ def main():
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
-        "bld": bld, "ztop": ztop,
+        "bld": bld, "ztop": ztop, "chunks": chunks,
         # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
         "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note")},
         "ind": ind, "services": services, "outlets": outlets, "sources": sources,

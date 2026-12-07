@@ -416,12 +416,16 @@ const ICON_ATLAS = (() => {                        // drawn once on a canvas: th
 })();
 const svcN = {}; (D.services || []).forEach(s => { svcN[s[2]] = (svcN[s[2]] || 0) + 1; });
 state.svc = new Set(['hospital']);
+const CHK = D.chunks && location.protocol !== 'file:' && window.innerWidth > 720 ? D.chunks : null;
+if (CHK && CHK.waterways) state.ovl.ways = true;
 const BLD_TITLE = "3D layer: the 3D BAG footprints above the preview's size cut-off that have a height. Master table: n_buildings summed over all cells.";
 $('ovl').innerHTML =
   `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}${FLOW_NAME}</span><em>${fmt(D.qa.km)} km</em></label>` +
   (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
-  (D.bld ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
+  (D.bld || (CHK && CHK.buildings) ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
     `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
+  (CHK && CHK.waterways ? `<label class="chk" title="Every mapped ditch, canal and stream (TOP10NL). Loaded for the part in view."><input type="checkbox" data-o="ways" checked><span>${iconSvg(ICON_EXTRA.flow)}Waterways (TOP10NL)</span><em id="wayst">zoom in</em></label>` : '') +
+  (D.chunks && !CHK ? `<div class="fine" style="margin:2px 0 8px">Buildings and waterways are not loaded: this page was opened as a file${window.innerWidth <= 720 ? ' or on a small screen' : ''}. Start the local server (tools/preview/serve.py) to see them.</div>` : '') +
   SVC_KEYS.filter(k => svcN[k]).map(k => `<label class="chk"><input type="checkbox" data-s="${k}" ${state.svc.has(k) ? 'checked' : ''}>` +
     `<span>${svcIcon(k)}${SVC[k][0]}</span><em>${fmt(svcN[k])}</em></label>`).join('') +
   `<label class="rng"><span>H3 opacity</span><b id="opv" class="num">85%</b><input id="hexop" type="range" min="10" max="100" step="5" value="85" aria-label="H3 cell opacity"></label>` +
@@ -662,6 +666,12 @@ function layers() {
       id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
+    if (CHK && bldShown() && state.ovl.bld && VS.zoom >= CH_ZOOM.b - 0.5) for (const [f, c] of CHB) {
+      const cnt = c.d && c.d.mesh ? bldCount(c.d) : 0;
+      if (cnt) L.push(keep('bld-' + f, [c.d.k, cnt], () => new LodMeshLayer({
+        id: 'bld-' + f, data: TERRAIN, mesh: c.d.mesh, drawCount: cnt, getPosition: d => d.p, getColor: [228, 223, 214],
+        material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
+    }
     if (BMESH && bldShown() && (BLDN = bldCount())) L.push(keep('buildings', [BMESH_K, state.ground, BLDN], () => new LodMeshLayer({
       id: 'buildings', data: TERRAIN, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
       texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
@@ -683,6 +693,10 @@ function layers() {
     if (!U) L.push(new PathLayer({id: 'outline', data: D.outline, getPath: d => d.concat([d[0]]).map(([x, y]) => [x, y, 1]),
       getColor: [236, 235, 231, 40], getWidth: 1, widthUnits: 'pixels'}));
   }
+  if (CHK && state.ovl.ways && VS.zoom >= CH_ZOOM.w - 0.5) for (const [f, c] of CHW) if (c.d)
+    L.push(keep('ways-' + f, [c.d.k, e, state.dim, state.mode, U], () => new PathLayer({
+      id: 'ways-' + f, data: waysData(c.d), _pathType: 'open', getColor: [126, 196, 232, 170], getWidth: 1.4, widthUnits: 'pixels',
+      widthMinPixels: 0.8, parameters: U ? ADD_TOP : {depthTest: true, depthMask: false}})));
   const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
   if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
     id: 'outlets', data: D.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
@@ -712,6 +726,13 @@ async function loadBuildings() {
   if (DEV.has('failbld')) throw new Error('forced by #failbld');
   const bin = Uint8Array.from(atob(D.bld.gz), c => c.charCodeAt(0));
   const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  BLD = decodeBuildings(buf, D.bounds, !!D.bld.rgb);
+  placeBuildings();
+}
+// One block of building parts (build_preview.pack_buildings) -> vertex arrays. `B` = [west, south, east, north] the
+// uint16 coordinates are spread over: the whole tile for the one-blob build, the square itself for a chunk file.
+function decodeBuildings(buf, B, hasRgb) {
+  const [W, S, E, N] = B;
   const u8 = new Uint8Array(buf), n = new DataView(buf).getUint32(0, true); let o = 4;
   const u16 = (off, len) => new Uint16Array(buf.slice(off, off + len * 2));
   const nExt = u8.subarray(o, o + n); o += n;
@@ -722,7 +743,7 @@ async function loadBuildings() {
   for (let i = 0; i < n; i++) { totV += nV[i]; totT += nTri[i]; wallV += nExt[i] * 4; }
   const Q = u16(o, totV * 2); o += totV * 4;
   const T = u8.subarray(o, o + totT * 3); o += totT * 3;
-  const RGB = D.bld.rgb ? u8.subarray(o, o + n * 3) : null;
+  const RGB = hasRgb ? u8.subarray(o, o + n * 3) : null;
   const AW = 1024, AH = Math.ceil(2 * n / AW);
   const NV = totV + wallV, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3);
   const uv = new Float32Array(NV * 2);
@@ -786,33 +807,103 @@ async function loadBuildings() {
     }
     cv.getContext('2d').putImageData(im, 0, 0); tex = cv;
   }
-  BLD = {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END};
-  placeBuildings();
+  return {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END, k: 0, mesh: null};
 }
-function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
-  if (!BLD) return;
-  const e = ex(), {pos, ground, rel} = BLD, deep = 1 + 0.12 * e;   // wall feet go deeper with the relief
-  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
-  BMESH = {attributes: {POSITION: {value: pos.slice(0, BLD.nv * 3), size: 3}, NORMAL: {value: BLD.nor.subarray(0, BLD.nv * 3), size: 3},
-                        TEXCOORD_0: {value: BLD.uv.subarray(0, BLD.nv * 2), size: 2}},
-           indices: {value: BLD.idx, size: 1}};
-  BMESH_K++;
-  draw();
+function placeOne(b) {                              // z = ground x relief + real height (re-run when relief changes)
+  const e = ex(), {pos, ground, rel} = b, deep = 1 + 0.12 * e;     // wall feet go deeper with the relief
+  for (let i = 0; i < b.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
+  b.mesh = {attributes: {POSITION: {value: pos.slice(0, b.nv * 3), size: 3}, NORMAL: {value: b.nor.subarray(0, b.nv * 3), size: 3},
+                         TEXCOORD_0: {value: b.uv.subarray(0, b.nv * 2), size: 2}},
+            indices: {value: b.idx, size: 1}};
+  b.k++;
+}
+function placeBuildings() {
+  if (BLD) { placeOne(BLD); BMESH = BLD.mesh; BMESH_K++; }
+  for (const c of CHB.values()) if (c.d) placeOne(c.d);
+  for (const c of CHW.values()) if (c.d) c.d.k++;                   // the waterways sit on the same ground
+  if (BLD || CHB.size || CHW.size) draw();
 }
 
 // How many indices of the size-ordered building mesh a view needs: buildings smaller than ~1.3 screen pixels are left out.
 // At street level that is all of them; in the overview of the whole tile it is a few per cent of the triangles.
-function bldCount() {
-  if (!BLD) return 0;
+function bldCount(B = BLD) {
+  if (!B) return 0;
   const zq = Math.floor(VS.zoom * 2) / 2;           // in half-zoom steps, so the level changes rarely while zooming
   const min = 1.3 * 40075016.686 * Math.cos(VS.latitude * Math.PI / 180) / (512 * Math.pow(2, zq));
-  let lo = 0, hi = BLD.n;                           // LOD_SIDE is descending: first rank whose side is below the limit
-  while (lo < hi) { const m = (lo + hi) >> 1; if (BLD.LOD_SIDE[m] >= min) lo = m + 1; else hi = m; }
-  return lo ? BLD.LOD_END[lo - 1] : 0;
+  let lo = 0, hi = B.n;                             // LOD_SIDE is descending: first rank whose side is below the limit
+  while (lo < hi) { const m = (lo + hi) >> 1; if (B.LOD_SIDE[m] >= min) lo = m + 1; else hi = m; }
+  return lo ? B.LOD_END[lo - 1] : 0;
 }
 let BLDN = -1;
-function bldLodSoon() { if (BLD && bldShown() && groundOn() && bldCount() !== BLDN) draw(); }
+let BLDZ = -1;                                      // the half-zoom step the building detail was last drawn for
+function bldLodSoon() {
+  const zq = Math.floor(VS.zoom * 2);
+  if ((BLD || CHB.size) && bldShown() && groundOn() && zq !== BLDZ) { BLDZ = zq; draw(); }
+}
 window.__bld = () => BLD && ({buildings: BLD.n, indices: BLD.idx.length, drawn: BLDN});
+
+// ---- a whole study area: buildings and waterways come in files and are loaded for the part in view -------------------
+// Only when the page is served (a page opened as a file cannot fetch its neighbours) and not on a phone.
+const CHB = new Map(), CHW = new Map();             // file name -> {f, d: decoded or null while loading, last: when wanted}
+const CH_ZOOM = {b: 12.6, w: 11.2}, CH_MAX = {b: 28, w: 20};
+let chT = 0, chBusy = 0;
+function chunkSoon() { if (CHK && !chT) chT = setTimeout(() => { chT = 0; updateChunks(); }, 220); }
+async function gunzip(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+function decodeWays(buf, [w, s, e, n]) {            // u32 n | u16 vertices per line | u16 lon, lat over the bounds
+  const k = new DataView(buf).getUint32(0, true), cnt = new Uint16Array(buf.slice(4, 4 + 2 * k)), start = new Uint32Array(k);
+  let tot = 0; for (let i = 0; i < k; i++) { start[i] = tot; tot += cnt[i]; }
+  const q = new Uint16Array(buf.slice(4 + 2 * k, 4 + 2 * k + 4 * tot));
+  const lon = new Float64Array(tot), lat = new Float64Array(tot), g = new Float32Array(tot);
+  for (let i = 0; i < tot; i++) { lon[i] = w + q[2 * i] / 65535 * (e - w); lat[i] = n - q[2 * i + 1] / 65535 * (n - s); g[i] = zMeshAt(lon[i], lat[i]); }
+  return {n: k, start, lon, lat, g, tot, k: 0};
+}
+function waysData(c) {                              // binary path data on the drawn ground, for the current relief
+  const e = ex(), l = lift() + 2, on = groundOn(), p = new Float64Array(c.tot * 3);
+  for (let i = 0; i < c.tot; i++) { p[3 * i] = c.lon[i]; p[3 * i + 1] = c.lat[i]; p[3 * i + 2] = on ? c.g[i] * e + l : 4; }
+  return {length: c.n, startIndices: c.start, attributes: {getPath: {value: p, size: 3}}};
+}
+function updateChunks() {
+  if (!CHK || GLDEAD) return;
+  const vp = dk.getViewports && dk.getViewports()[0]; if (!vp) return;
+  const [vw, vs, ve, vn] = vp.getBounds(), d2 = f => Math.hypot(((f.b[0] + f.b[2]) / 2 - VS.longitude) * MX, ((f.b[1] + f.b[3]) / 2 - VS.latitude) * MY);
+  const now = performance.now();
+  for (const [kind, map, layer, on] of [['b', CHB, CHK.buildings, state.ovl.bld && bldShown() && groundOn()], ['w', CHW, CHK.waterways, state.ovl.ways]]) {
+    if (!layer) continue;
+    const want = on && VS.zoom >= CH_ZOOM[kind] ? layer.files.filter(f => f.b[0] < ve && f.b[2] > vw && f.b[1] < vn && f.b[3] > vs)
+      .sort((p, q) => d2(p) - d2(q)).slice(0, CH_MAX[kind]) : [];
+    for (const f of want) {
+      const c = map.get(f.f);
+      if (c) { c.last = now; continue; }
+      if (chBusy >= 4) continue;                    // the rest follows when these are in (chunkSoon below)
+      const rec = {f, d: null, last: now}; map.set(f.f, rec); chBusy++;
+      gunzip(`${CHK.dir}/${f.f}`).then(buf => {
+        rec.d = kind === 'b' ? decodeBuildings(buf, f.b, false) : decodeWays(buf, f.b);
+        if (kind === 'b') placeOne(rec.d);
+      }).catch(err => { console.warn('chunk', err); map.delete(f.f); })
+        .finally(() => { chBusy--; chunkStatus(); draw(); chunkSoon(); });
+    }
+    if (map.size > CH_MAX[kind] * 1.6)              // forget the squares that have been out of view the longest
+      [...map.values()].filter(c => c.d && c.last < now).sort((p, q) => p.last - q.last).slice(0, map.size - CH_MAX[kind])
+        .forEach(c => map.delete(c.f.f));
+  }
+  chunkStatus();
+}
+function chunkStatus() {
+  const em = $('bldst'), note = $('bldnote');
+  if (CHK && CHK.buildings && em) {
+    const got = [...CHB.values()].filter(c => c.d), n = got.reduce((a, c) => a + c.d.n, 0);
+    em.textContent = VS.zoom < CH_ZOOM.b ? 'zoom in' : chBusy ? 'loading…' : fmt(n);
+    note.textContent = `${fmt(CHK.buildings.n)} buildings (3D) of ${fmt(CHK.buildings.total)} in the table, loaded for the part in view from zoom ${CH_ZOOM.b}. Now: ${fmt(n)} in ${got.length} squares.`;
+  }
+  const wy = $('wayst');
+  if (CHK && CHK.waterways && wy) wy.textContent = VS.zoom < CH_ZOOM.w ? 'zoom in' : `${fmt([...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0))} lines`;
+}
+window.__chunks = () => CHK && ({b: [...CHB.values()].filter(c => c.d).length, parts: [...CHB.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0),
+                                 w: [...CHW.values()].filter(c => c.d).length, lines: [...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0), busy: chBusy});
 
 // ---- ground photo on demand: every chunk loads the texture size its place on screen needs --------------------------
 const LODS = {active: 0, last: 0};
@@ -1281,7 +1372,7 @@ function furniture() {
   $('sbar').style.width = Math.round(nice / mpp) + 'px';
   $('slab').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
   $('north').style.transform = `rotate(${-VS.bearing}deg)`;
-  lodSoon(); bldLodSoon();
+  lodSoon(); bldLodSoon(); chunkSoon();
 }
 
 // ---- analytics drawer -----------------------------------------------------------------------------------------------
@@ -1407,7 +1498,7 @@ $('ax').addEventListener('click', () => setAnalytics(false));
 $('ana').addEventListener('click', () => setAnalytics(!A.open));
 
 // ---- controls -------------------------------------------------------------------------------------------------------
-function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); writeHash(); }
+function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); chunkSoon(); writeHash(); }
 function syncUI() {
   document.body.classList.toggle('hexmode', state.mode === 'hex');
   $('indsec').style.opacity = state.mode === 'hex' ? 1 : 0.55;
@@ -1507,6 +1598,7 @@ addEventListener('hashchange', () => {             // a pasted or hand-edited li
 // ---- buildings status -----------------------------------------------------------------------------------------------
 function bldStatus(ok) {
   const em = $('bldst'), note = $('bldnote'); if (!em) return;
+  if (!D.bld) return chunkStatus();                 // a whole-area build: the buildings come in files
   const tot = NB_TOTAL == null ? '' : ` / ${fmt(NB_TOTAL)} total in master table`;
   if (ok && BLD) { em.textContent = fmt(BLD.n); note.textContent = `${fmt(BLD.n)} rendered (3D)${tot}`; return; }
   em.innerHTML = '<span class="bad">failed to load</span>';
