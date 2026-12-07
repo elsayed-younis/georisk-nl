@@ -1,0 +1,44 @@
+{
+  "name": "GeoRisk-NL M5",
+  "dataColors": [
+    "#fef0d9",
+    "#fdcc8a",
+    "#fc8d59",
+    "#d7301f",
+    "#bdbdbd",
+    "#3182bd",
+    "#e6550d",
+    "#756bb1",
+    "#31a354",
+    "#006d2c"
+  ],
+  "good": "#fef0d9",
+  "neutral": "#fdcc8a",
+  "bad": "#d7301f",
+  "maximum": "#fef0d9",
+  "center": "#fdcc8a",
+  "minimum": "#d7301f",
+  "null": "#bdbdbd",
+  "textClasses": {
+    "title": {
+      "fontFace": "Segoe UI",
+      "fontSize": 14,
+      "color": "#1E293B"
+    },
+    "header": {
+      "fontFace": "Segoe UI",
+      "fontSize": 12,
+      "color": "#1E293B"
+    },
+    "label": {
+      "fontFace": "Segoe UI",
+      "fontSize": 10,
+      "color": "#334155"
+    },
+    "callout": {
+      "fontFace": "Segoe UI",
+      "fontSize": 24,
+      "color": "#0F172A"
+    }
+  }
+}
