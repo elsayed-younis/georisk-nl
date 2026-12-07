@@ -1,8 +1,12 @@
 # M3 → M5 handoff: terrain and water flow for the 3D view
 
-**For:** M5 (map / 3D view). **Owner of the content:** M3. The products are proposed for SCHEMA v1.2 (§3.4, §3.5,
-ADR-020) and are **not published yet**: there are no run_ids. When they are, M0 pins them in `release.json`, and
-`release.json` wins over anything written here.
+**For:** M5 (map / 3D view). **Owner of the content:** M3. The products are SCHEMA v1.2 (§3.4, §3.5, ADR-020).
+They are published for the **Golden Tile** (runs in §1). M0 pins approved runs in `release.json`, and `release.json`
+wins over anything written here.
+
+**Full Randstad:** `gold/hydro/*` does not exist yet. The routing cannot run on the whole area in one piece, and a
+coarser grid gives a different network (ADR-020 has the numbers). For the full Randstad, show flow from cell to cell
+with `master_table.downstream_h3_id` (prod run `20261207T002132383Z-38b2`).
 
 > Screening only. The lines show where water would go by gravity over the AHN terrain, with waterways burned in.
 > Pumping stations, weirs, culverts and sewers are not modelled. Most of the Randstad is polder, where water is
@@ -20,6 +24,17 @@ ADR-020) and are **not published yet**: there are no run_ids. When they are, M0 
 
 The terrain columns are part of `master_table` (SCHEMA §3.1, built by `build_master.py`). There is no separate terrain
 product.
+
+Golden Tile runs (`gold/samples/`, published 7 Dec 2026):
+
+| Product | run_id | Content |
+|---|---|---|
+| `hydro/flow_paths` | `20261207T004256447Z-e6dd` | 616 reaches, 770 km, Strahler 1 – 5; `flow_paths.parquet` + `flow_paths_4326.geojson` |
+| `hydro/outlets` | `20261207T004300703Z-5b4c` | 39 outlets, all on the edge of the tile |
+| `master/master_table` | `20261206T004924396Z-89a9` | terrain columns and `downstream_h3_id` |
+
+Inputs of the hydro runs: `silver/rasters/dtm` `20261205T205900180Z-7ee8` cut to the tile, and M1's
+`silver/samples/water/waterways` `20261206T025647742Z-d385` and `waterbodies` `20261206T025802690Z-d9ca` (TOP10NL).
 
 ## 2. Fields
 
