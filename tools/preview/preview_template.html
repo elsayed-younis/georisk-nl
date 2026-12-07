@@ -693,10 +693,12 @@ function layers() {
   if (state.mode === 'terrain' || U) {
     const TMAT = {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]};
     if (TL && state.ground === 'photo') {
-      TCH.forEach((c, i) => L.push(keep('terrain-' + i, [e, c.lod], () => new SimpleMeshLayer({
-        id: 'terrain-' + i, data: TERRAIN, ...MESH_AT, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+      // deck.gl numbers pickable layers in one byte, so only 255 can be picked. Under the cell film the film takes the
+      // click; otherwise only the chunks on screen are pickable, which leaves room for the lines and markers above them.
+      TCH.forEach((c, i) => { const pick = !U && c.on !== false; L.push(keep('terrain-' + i, [e, c.lod, pick], () => new SimpleMeshLayer({
+        id: 'terrain-' + i, data: TERRAIN, ...MESH_AT, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: pick,
         getColor: c.img ? [255, 255, 255] : [62, 76, 62], material: TMAT,
-        textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))));
+        textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))); });
       L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, ...MESH_AT, mesh: TWALL, getPosition: d => d.p,
         getScale: [1, 1, e], getColor: [24, 33, 29], material: TMAT, updateTriggers: {getScale: e}})));
     } else L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
@@ -962,6 +964,7 @@ function updateLOD() {
   const cv = dk.getCanvas(); if (!cv) return;
   const w = cv.clientWidth, h = cv.clientHeight, e = ex();
   const vp = new WebMercatorViewport({...VS, width: w, height: h});
+  let moved = false;
   for (const c of TCH) {
     const [x0, y0, x1, y1] = c.box, z = c.zmid * e;
     const near = [Math.min(x1, Math.max(x0, VS.longitude)), Math.min(y1, Math.max(y0, VS.latitude))];
@@ -976,7 +979,9 @@ function updateLOD() {
     let want = 0;
     while (want < TL.lods.length - 1 && TL.lods[want] < need) want++;
     c.want = want; c.pri = ppm;
+    if (c.on !== ppm > 0) { c.on = ppm > 0; moved = true; }   // on screen: the only chunks a click can land on
   }
+  if (moved) draw();
   pumpLOD();
 }
 function pumpLOD() {
