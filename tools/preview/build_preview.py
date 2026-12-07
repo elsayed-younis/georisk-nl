@@ -55,7 +55,19 @@ def args():
     ap.add_argument("--deck", required=True, help="deck.gl 8.9.36 dist.min.js (npm pack deck.gl@8.9.36)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--title", default="Utrecht golden tile")
+    ap.add_argument("--outline", help="polygons of the study area (any CRS) for the outline; default: the Golden Tile cells")
+    ap.add_argument("--dim-outside", action="store_true", help="darken the ground outside the DTM's data (sea, outside the AOI)")
+    ap.add_argument("--chunks", help="index.json written by aoi_chunks.py (buildings and waterways in files loaded by view; "
+                                     "the folder must sit next to --out, and the page must be served, not opened as a file)")
+    ap.add_argument("--skip-tiles", action="store_true", help="--tiles-out: keep the chunk textures already there "
+                                                              "(same DTM, photo and --tile-chunks as when they were written)")
+    ap.add_argument("--tile-chunks", type=int, default=CHUNKS, help="--tiles-out: chunks per side (a larger area needs more)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
+    ap.add_argument("--streams-dir", help="output folder of run_terrain_flow for a part of the area (flow_paths.parquet, "
+                    "outlets.parquet): its 5 m stream network and outlets are drawn on top, as their own overlay")
+    ap.add_argument("--streams-run-id", default="", help="run_id of gold/hydro/flow_paths behind --streams-dir")
+    ap.add_argument("--streams-outlets-run-id", default="", help="run_id of gold/hydro/outlets behind --streams-dir")
+    ap.add_argument("--streams-name", default="Golden Tile", help="what that part of the area is called in the page")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
@@ -128,11 +140,14 @@ def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
     return out, int(cut.sum())
 
 
-def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr) -> dict:
+def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr, CHUNKS: int = CHUNKS,
+                         outside: np.ndarray | None = None, cells: list | None = None) -> dict:
     """Aerial photo as CHUNKS x CHUNKS textures over the mesh extent, each at every size in CHUNK_LODS.
 
     The page draws the terrain as the same chunks and loads, per chunk, the size its place on screen needs. The
     photo is lit by the relief shading (lit), like the embedded texture. Files: <out>/<size>/<col>_<row>.jpg.
+    With `cells` (the study area's cell polygons, lon/lat) the dark outside is drawn from them at the chunk's own
+    pixel, so its edge is the hexagons; without them it is `outside`, which is only as fine as the embedded texture.
     """
     west, south, east, north = bounds
     full = CHUNK_LODS[-1]
@@ -140,16 +155,43 @@ def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr
     for size in CHUNK_LODS:
         (out / str(size)).mkdir(parents=True, exist_ok=True)
     total = 0
+    tree = None
+    if outside is not None and cells:
+        import shapely
+        tree = shapely.STRtree(cells)
     with rasterio.open(aerial) as s:
         for cy, cx in itertools.product(range(CHUNKS), repeat=2):
             tr = rasterio.transform.from_origin(west + cx * cw, north - cy * ch, cw / full, ch / full)
             px = np.zeros((3, full, full), "uint8")
             reproject(rasterio.band(s, [1, 2, 3]), px, dst_transform=tr, dst_crs="EPSG:4326",
                       resampling=Resampling.bilinear)
+            if tree is not None:                                # outside the cells: dark, like the elevation ground
+                x0, y1 = west + cx * cw, north - cy * ch
+                hit = tree.query(shapely.box(x0, y1 - ch, x0 + cw, y1))
+                om = np.ones((full, full), "uint8")
+                if len(hit):
+                    om = features.rasterize(((cells[i], 0) for i in hit), out_shape=(full, full), transform=tr,
+                                            fill=1, dtype="uint8")
+                px[:, om == 1] = 0
+            elif outside is not None:                           # the same from the texture grid, when there are no cells
+                of = np.zeros((full, full), "float32")          # (the service returns white tiles off the coast)
+                reproject(outside.astype("float32"), of, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
+                          dst_crs="EPSG:4326", resampling=Resampling.nearest)
+                om = (of > 0.5).astype("uint8")                 # plain numbers: no no-data value for the warp to drop
+                px[:, om == 1] = 0
+            if not px.any():                                    # sea, or outside a land-only mosaic: nothing to show
+                for size in CHUNK_LODS:
+                    f = out / str(size) / f"{cx}_{cy}.jpg"
+                    Image.new("RGB", (16, 16), (17, 22, 24)).save(f, "JPEG", quality=86)
+                    total += f.stat().st_size
+                continue
             shade = np.ones((full, full), "float32")
             reproject(lit.astype("float32"), shade, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
                       dst_crs="EPSG:4326", resampling=Resampling.bilinear)
-            img = Image.fromarray(np.clip(px.transpose(1, 2, 0) * (shade[..., None] * 1.06), 0, 255).astype("uint8"))
+            rgb = np.clip(px.transpose(1, 2, 0) * (shade[..., None] * 1.06), 0, 255).astype("uint8")
+            if outside is not None:
+                rgb[om == 1] = (17, 22, 24)
+            img = Image.fromarray(rgb)
             for size in CHUNK_LODS:
                 f = out / str(size) / f"{cx}_{cy}.jpg"
                 (img if size == full else img.resize((size, size), Image.LANCZOS)).save(
@@ -168,6 +210,54 @@ def tint(t):
 
 def num(v, d=3):
     return None if pd.isna(v) else round(float(v), d)
+
+
+def pack_buildings(geoms, tris, heights, crs, bounds, roof=None):
+    """Binary block of building parts for the page (see encode_buildings): -> (bytes, parts, vertices).
+    Vertices are uint16 lon/lat over `bounds` (west, south, east, north)."""
+    import shapely
+
+    west, south, east, north = bounds
+    to4326 = pyproj.Transformer.from_crs(crs, 4326, always_xy=True)
+    qx = lambda lon: np.clip(np.round((lon - west) / (east - west) * 65535), 0, 65535)
+    qy = lambda lat: np.clip(np.round((north - lat) / (north - south) * 65535), 0, 65535)
+    verts, tri_idx, starts, n_ext, n_tri, hdm, rgb = [], [], [], [], [], [], []
+    nv = 0
+    for gi, (g, tr_, hgt) in enumerate(zip(geoms, tris, heights)):
+        rings = [np.asarray(g.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in g.interiors]
+        pts = np.vstack(rings)
+        if len(pts) > 255 or len(pts) < 3:
+            continue
+        lookup = {(round(x, 3), round(y, 3)): i for i, (x, y) in enumerate(pts)}
+        local = []
+        ok = True
+        for tri in shapely.get_parts(tr_):
+            c = np.asarray(tri.exterior.coords)[:3]
+            ids = [lookup.get((round(x, 3), round(y, 3))) for x, y in c]
+            if None in ids:
+                ok = False
+                break
+            local.extend(ids)
+        if not ok or not local:
+            continue
+        lon, lat = to4326.transform(pts[:, 0], pts[:, 1])
+        verts.append(np.c_[qx(lon), qy(lat)].astype("<u2"))
+        tri_idx.append(np.asarray(local, "u1"))
+        starts.append(nv)
+        nv += len(pts)
+        n_ext.append(len(rings[0]))
+        n_tri.append(len(local) // 3)
+        hdm.append(min(65535, round(float(hgt) * 10)))
+        if roof is not None:
+            rgb.append(roof[gi])
+    blob = b"".join([
+        np.asarray([len(starts)], "<u4").tobytes(),
+        np.asarray(n_ext, "u1").tobytes(), np.asarray([len(v) for v in verts], "u1").tobytes(),
+        np.asarray(n_tri, "<u2").tobytes(), np.asarray(hdm, "<u2").tobytes(),
+        np.concatenate(verts).tobytes(), np.concatenate(tri_idx).tobytes(),
+        np.asarray(rgb, "u1").tobytes() if rgb else b"",
+    ])
+    return blob, len(starts), nv
 
 
 def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None) -> dict:
@@ -208,48 +298,10 @@ def encode_buildings(path: str, min_m2: float, bounds, aerial: str | None = None
             acc += img[:, r, c]
         roof = np.round(acc / 9).astype("u1").T
         del img
-    to4326 = pyproj.Transformer.from_crs(bd.crs, 4326, always_xy=True)
-    qx = lambda lon: np.clip(np.round((lon - west) / (east - west) * 65535), 0, 65535)
-    qy = lambda lat: np.clip(np.round((north - lat) / (north - south) * 65535), 0, 65535)
-    verts, tri_idx, starts, n_ext, n_tri, hdm, rgb = [], [], [], [], [], [], []
-    nv = 0
-    for gi, (g, tr_, hgt) in enumerate(zip(geoms, tris, heights)):
-        rings = [np.asarray(g.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in g.interiors]
-        pts = np.vstack(rings)
-        if len(pts) > 255 or len(pts) < 3:
-            continue
-        lookup = {(round(x, 3), round(y, 3)): i for i, (x, y) in enumerate(pts)}
-        local = []
-        ok = True
-        for tri in shapely.get_parts(tr_):
-            c = np.asarray(tri.exterior.coords)[:3]
-            ids = [lookup.get((round(x, 3), round(y, 3))) for x, y in c]
-            if None in ids:
-                ok = False
-                break
-            local.extend(ids)
-        if not ok or not local:
-            continue
-        lon, lat = to4326.transform(pts[:, 0], pts[:, 1])
-        verts.append(np.c_[qx(lon), qy(lat)].astype("<u2"))
-        tri_idx.append(np.asarray(local, "u1"))
-        starts.append(nv)
-        nv += len(pts)
-        n_ext.append(len(rings[0]))
-        n_tri.append(len(local) // 3)
-        hdm.append(min(65535, round(float(hgt) * 10)))
-        if roof is not None:
-            rgb.append(roof[gi])
-    blob = b"".join([
-        np.asarray([len(starts)], "<u4").tobytes(),
-        np.asarray(n_ext, "u1").tobytes(), np.asarray([len(v) for v in verts], "u1").tobytes(),
-        np.asarray(n_tri, "<u2").tobytes(), np.asarray(hdm, "<u2").tobytes(),
-        np.concatenate(verts).tobytes(), np.concatenate(tri_idx).tobytes(),
-        np.asarray(rgb, "u1").tobytes() if rgb else b"",
-    ])
+    blob, n_parts, nv = pack_buildings(geoms, tris, heights, bd.crs, bounds, roof)
     gz = gzip.compress(blob, 9)
-    print(f"buildings: {len(starts)} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
-    return {"n": len(starts), "rgb": bool(rgb), "gz": base64.b64encode(gz).decode()}
+    print(f"buildings: {n_parts} parts, {nv} vertices, {len(blob) / 1e6:.1f} MB raw, {len(gz) / 1e6:.1f} MB gz")
+    return {"n": n_parts, "rgb": roof is not None, "gz": base64.b64encode(gz).decode()}
 
 
 def chaikin(xy, rounds=3):
@@ -269,7 +321,9 @@ def main():
 
     # ---- terrain: hole-filled DTM -> EPSG:4326 texture grid ----------------------------------------------------
     with rasterio.open(a.dtm) as src:
-        dem = fill_holes(src.read(1).astype("float32"))
+        raw = src.read(1).astype("float32")
+        no_data = (raw == -9999) | ~np.isfinite(raw)             # before the holes are filled: sea, outside the area
+        dem = fill_holes(raw)
         dem[dem == -9999] = np.nan
         tr, crs, w, h, b = src.transform, src.crs, src.width, src.height, src.bounds
     _, lat_c = pyproj.Transformer.from_crs(crs, 4326, always_xy=True).transform((b.left + b.right) / 2,
@@ -283,6 +337,12 @@ def main():
     d4 = np.full((dh, dw), np.nan, dtype="float32")
     reproject(dem, d4, src_transform=tr, src_crs=crs, dst_transform=dst_tr, dst_crs="EPSG:4326",
               resampling=Resampling.average, src_nodata=np.nan, dst_nodata=np.nan)
+    if a.dim_outside:                                           # keep "no data" as no data: flat and dark, not interpolated
+        of4 = np.ones((dh, dw), dtype="float32")                # plain numbers: with a no-data value the warp drops the 1s
+        reproject(no_data.astype("float32"), of4, src_transform=tr, src_crs=crs, dst_transform=dst_tr,
+                  dst_crs="EPSG:4326", resampling=Resampling.nearest, init_dest_nodata=False)
+        out4 = (of4 > 0.5).astype("uint8")
+        d4[out4 == 1] = np.nan
     inside = np.isfinite(d4)
     west, north = dst_tr.c, dst_tr.f
     east, south = west + dw * dst_tr.a, north + dh * dst_tr.e
@@ -321,6 +381,8 @@ def main():
         wm = features.rasterize(((g, 1) for g in wb.geometry if g is not None), out_shape=d4.shape,
                                 transform=dst_tr, fill=0).astype(bool)
         tex[wm] = tex[wm] * 0.35 + np.array([46, 92, 110]) * 0.65
+    if a.dim_outside:                                           # a whole study area: its bounding box is mostly not land
+        tex[~inside] = np.array([17, 22, 24])
     tex = np.clip(tex, 0, 255).astype("uint8")
     tex_a = None
     if a.aerial and not a.tiles_out:
@@ -351,7 +413,18 @@ def main():
 
     tiles = None
     if a.aerial and a.tiles_out:
-        tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr)
+        done = Path(a.tiles_out) / str(CHUNK_LODS[-1]) / f"{a.tile_chunks - 1}_{a.tile_chunks - 1}.jpg"
+        if a.skip_tiles and done.exists():
+            tiles = {"k": a.tile_chunks, "lods": list(CHUNK_LODS), "bounds": [west, g_s, g_e, north]}
+        else:
+            cell_polys = None
+            if a.dim_outside:                                   # the cells that have a height: what the DTM mask keeps
+                from shapely.geometry import Polygon
+                ct = pd.read_parquet(run / "terrain_columns.parquet", columns=["h3_id", "dem_mean_m"])
+                cell_polys = [Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)])
+                              for c in ct.h3_id[ct.dem_mean_m.notna()]]
+            tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr,
+                                         a.tile_chunks, out4 if a.dim_outside else None, cell_polys)
         tiles["dir"] = Path(a.tiles_out).resolve().relative_to(Path(a.out).resolve().parent).as_posix()
 
     def z_mesh(lon, lat):
@@ -364,39 +437,45 @@ def main():
                 + (grid[r0 + 1, c0] * (1 - u) + grid[r0 + 1, c0 + 1] * u) * v)
 
     # ---- flow paths: drop time = distance still to go to the outlet -----------------------------------------------
-    fp = gpd.read_parquet(run / "flow_paths.parquet")
-    down = dict(zip(fp.segment_id, fp.downstream_segment_id))
-    length = dict(zip(fp.segment_id, fp.length_m))
-    below: dict = {}
-
-    def dist_below(s):
-        if s not in below:
-            d = down[s]
-            below[s] = 0.0 if pd.isna(d) else length[int(d)] + dist_below(int(d))
-        return below[s]
-
     to4326 = pyproj.Transformer.from_crs(28992, 4326, always_xy=True)
-    paths, dmax = [], 0.0
-    for row in fp.itertuples():
-        # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a vertex
-        # every <= 40 m so the line follows the relief
-        # D8 lines step pixel by pixel: drop the stairs first (~one 5 m pixel diagonal), then round the corners
-        coarse = np.asarray(row.geometry.simplify(7.5).coords)
-        smooth = LineString(chaikin(coarse, rounds=3)).simplify(0.5)
-        xy = np.asarray(smooth.segmentize(40.0).coords)
-        along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-        to_out = (along[-1] - along) + dist_below(row.segment_id)
-        dmax = max(dmax, float(to_out[0]))
-        lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
-        paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
-                      "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
-                      "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id),
-                      "ds": -1 if pd.isna(row.downstream_segment_id) else int(row.downstream_segment_id),
-                      "len": round(float(row.length_m), 1), "z0": round(float(row.z_start_m), 2),
-                      "z1": round(float(row.z_end_m), 2)})
-    for p in paths:
-        p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
-    paths.sort(key=lambda p: p["o"])                            # trunks drawn last, on top
+
+    def encode_paths(fp):
+        """Reaches for the page: smoothed line with the mesh height, and per vertex the time a drop passes it."""
+        down = dict(zip(fp.segment_id, fp.downstream_segment_id))
+        length = dict(zip(fp.segment_id, fp.length_m))
+        below: dict = {}
+
+        def dist_below(s):
+            if s not in below:
+                d = down[s]
+                below[s] = 0.0 if pd.isna(d) else length[int(d)] + dist_below(int(d))
+            return below[s]
+
+        paths, dmax = [], 0.0
+        for row in fp.itertuples():
+            # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a
+            # vertex every <= 40 m so the line follows the relief
+            # D8 lines step pixel by pixel: drop the stairs first (~one 5 m pixel diagonal), then round the corners
+            coarse = np.asarray(row.geometry.simplify(7.5).coords)
+            smooth = LineString(chaikin(coarse, rounds=3)).simplify(0.5)
+            xy = np.asarray(smooth.segmentize(40.0).coords)
+            along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+            to_out = (along[-1] - along) + dist_below(row.segment_id)
+            dmax = max(dmax, float(to_out[0]))
+            lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+            paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
+                          "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
+                          "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id),
+                          "ds": -1 if pd.isna(row.downstream_segment_id) else int(row.downstream_segment_id),
+                          "len": round(float(row.length_m), 1), "z0": round(float(row.z_start_m), 2),
+                          "z1": round(float(row.z_end_m), 2)})
+        for p in paths:
+            p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
+        paths.sort(key=lambda p: p["o"])                        # trunks drawn last, on top
+        return paths, dmax
+
+    fp = gpd.read_parquet(run / "flow_paths.parquet")
+    paths, dmax = encode_paths(fp)
 
     # ---- H3 hexes ----------------------------------------------------------------------------------------------------
     tc = pd.read_parquet(run / "terrain_columns.parquet")
@@ -497,13 +576,22 @@ def main():
     for p in paths:
         p["h"] = seg_cells.get(p["id"], [])
 
-    from src.common.tiles import golden_cells
-    outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
+    if a.outline:                                               # study-area rings, simplified to ~100 m
+        og = gpd.read_parquet(a.outline)
+        land = og.geometry.union_all().simplify(100)
+        rings = gpd.GeoSeries([p.exterior for p in getattr(land, "geoms", [land]) if p.area > 2e5], crs=og.crs).to_crs(4326)
+        outline = [[[round(x, 5), round(y, 5)] for x, y in list(r.coords)[:-1]] for r in rings]
+    else:
+        from src.common.tiles import golden_cells
+        outline = [[[round(lng, 6), round(lat, 6)] for lat, lng in h3.cell_to_boundary(c)] for c in golden_cells()]
 
     services = []
     if a.services:
         sv = gpd.read_parquet(a.services).to_crs(4326)
         sv = sv.cx[west:east, south:north]
+        if a.dim_outside:                                       # a whole study area: its box holds places outside it
+            ids = set(tc.h3_id)
+            sv = sv[[g is not None and h3.latlng_to_cell(g.y, g.x, 9) in ids for g in sv.geometry]]
         services = [[round(g.x, 6), round(g.y, 6), t, None if pd.isna(n) else str(n)]
                     for g, t, n in zip(sv.geometry, sv.service_type, sv["name"]) if g is not None]
     bld = encode_buildings(a.buildings, a.min_building_m2, (west, south, east, north), a.aerial) if a.buildings else None
@@ -513,6 +601,32 @@ def main():
         og = gpd.read_parquet(op).to_crs(4326)
         outlets = [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
                     "a": round(float(fa) / 1e6, 2)} for g, o, fa in zip(og.geometry, og.strahler_order, og.flow_acc_m2)]
+    streams = None
+    if a.streams_dir:                                           # the 5 m network of a part of the area, on top
+        sd = Path(a.streams_dir)
+        sfp = gpd.read_parquet(sd / "flow_paths.parquet")
+        assert sfp.crs.to_epsg() == 28992
+        sp, sdmax = encode_paths(sfp)
+        scells = {}                                             # the cells each reach crosses, for click-to-follow
+        for row in sfp.itertuples():
+            xy = np.asarray(row.geometry.segmentize(20.0).coords)
+            lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+            seq = []
+            for la, lo in zip(lat, lon):
+                c = h3.latlng_to_cell(la, lo, 9)
+                if not seq or seq[-1] != c:
+                    seq.append(c)
+            scells[int(row.segment_id)] = [hidx[c] for c in seq if c in hidx]
+        for q in sp:
+            q["h"] = scells.get(q["id"], [])
+        sog = gpd.read_parquet(sd / "outlets.parquet").to_crs(4326)
+        b = sfp.to_crs(4326).total_bounds
+        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "run": a.streams_run_id or "local run, not published",
+                   "outletsRun": a.streams_outlets_run_id or None, "km": round(float(sfp.length_m.sum()) / 1000),
+                   "bounds": [round(float(v), 5) for v in b],
+                   "outlets": [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
+                                "a": round(float(fa) / 1e6, 2)}
+                               for g, o, fa in zip(sog.geometry, sog.strahler_order, sog.flow_acc_m2)]}
     flow_src = json.loads((run / "product_flow_paths.json").read_text()).get("source_id") or {}
     sources = {"flow_paths": a.flow_run_id or "local run, not published", "dtm": flow_src.get("dtm") or "AHN DTM 5 m",
                "waterways": flow_src.get("waterways"), "waterbodies": flow_src.get("waterbodies"),
@@ -523,6 +637,13 @@ def main():
         lay = json.loads(aj[0].read_text()).get("layer") if aj else None
         sources["aerial"] = f"PDOK Luchtfoto {lay or ''} (Beeldmateriaal Nederland, CC BY 4.0)"
 
+    chunks = None
+    if a.chunks:
+        chunks = json.loads(Path(a.chunks).read_text())
+        chunks["dir"] = Path(a.chunks).resolve().parent.relative_to(Path(a.out).resolve().parent).as_posix()
+        for k in ("buildings", "waterways"):
+            if chunks.get(k, {}).get("run_id"):
+                sources[k] = chunks[k]["run_id"]
     qa = json.loads((run / "qa_report.json").read_text())
     tq, fq = qa["terrain"], qa["flow_paths"]
     data = {
@@ -533,8 +654,10 @@ def main():
         "links": hex_links, "hmax": hmax, "outline": outline, "palette": PALETTE, "title": a.title,
         "m4": None if m4 is None else {"colors": m4["risk_class_colors"], "thresholds": m4["thresholds"],
                                        "model": m4.get("model_version"), "run": a.livability_run_id},
-        "bld": bld, "ztop": ztop,
-        "ind": ind, "services": services, "outlets": outlets, "sources": sources,
+        "bld": bld, "ztop": ztop, "chunks": chunks,
+        # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
+        "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note", "terrain_note")},
+        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],

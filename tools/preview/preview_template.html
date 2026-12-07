@@ -168,6 +168,15 @@
   #glerr h3 { margin:0 0 8px; font:400 21px/1.2 var(--serif); } #glerr p { margin:0 0 6px; color:var(--muted); } #glerr code { color:var(--dim); font:11px var(--mono); }
   #glerr .btn { margin-top:10px; }
 
+  /* ---- panels off (desktop): the map takes the rail's place, the legend and the cell card keep their first lines ---- */
+  @media (min-width: 721px) {
+    body.mapfirst { --rail:0px; }
+    body.mapfirst #rail { display:none; }
+    body.mapfirst #legend { width:240px; padding:9px 12px 8px; }
+    body.mapfirst #legend .note, body.mapfirst #legend .gov, body.mapfirst #legend .foot { display:none; }
+    body.mapfirst #insp { width:300px; max-height:42%; }
+  }
+
   /* ---- phone ---- */
   #sheetbtn { display:none; }
   @media (max-width: 720px) {
@@ -231,6 +240,7 @@
   <button id="follow" class="wide" title="After a click on the terrain, a cell or a stream, fly the camera along the water to its outlet (Esc or a drag stops)">Follow: on</button>
   <button id="reset" title="Fly back to the opening view (R)">Reset</button>
   <button id="ana" title="Filters, top cells, search and CSV export">Analytics</button>
+  <button id="panels" class="wide" aria-pressed="true" title="Hide the side panel and shorten the legend and the cell card, to see more of the map (H)">Panels: on</button>
 </div>
 <div id="glerr" role="alert"><div><h3>3D view unavailable</h3><p id="glmsg"></p><p>The panels, legend and analytics still work. Turning on hardware acceleration or trying another browser usually fixes this.</p><code id="glcode"></code><br><button class="btn" id="glreload">Reload</button></div></div>
 
@@ -257,7 +267,7 @@
 <script>
 const D = /*__DATA__*/null;
 const {Deck, SimpleMeshLayer, PathLayer, TripsLayer, SolidPolygonLayer, ScatterplotLayer, LightingEffect, AmbientLight,
-       DirectionalLight, LinearInterpolator, WebMercatorViewport, IconLayer} = deck;
+       DirectionalLight, LinearInterpolator, WebMercatorViewport, IconLayer, COORDINATE_SYSTEM} = deck;
 const [W, S, E, N] = D.bounds;
 const M4 = D.m4, IND = D.ind || {};
 // The hash carries dev switches as bare words (#fps: frame-rate readout, #pdb: old drawing-buffer mode,
@@ -363,9 +373,16 @@ const unitTxt = k => { const u = unitOf(k); return u === '0..1' ? '%' : u === '0
 // ---- static text ----------------------------------------------------------------------------------------------------
 const areaKm2 = D.qa.area_km2;
 $('title').textContent = 'Urban risk and livability, cell by cell';
+document.title = `GeoRisk NL · ${D.title}`;
 $('lede').textContent = 'A screening view of flood and drainage, heat, air quality, population, green space and access to healthcare on one H3 grid.';
-$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · AHN 5 m`;
-$('stats').innerHTML = [[fmt(D.qa.km), 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), 'outlets'],
+// CELLFLOW: the lines are cell-to-cell drainage from downstream_h3_id (a whole study area), not the 5 m stream network
+const CELLFLOW = !!(D.flow && D.flow.flow_kind === 'cells');
+const FLOW_NAME = CELLFLOW ? 'Cell-to-cell drainage' : 'Water flow paths';
+const STR = D.streams && D.streams.paths.length ? D.streams : null;   // the 5 m stream network of a part of the area
+if (STR) { state.ovl.str = true; state.ovl.strout = true; }
+if (CELLFLOW) state.ovl.outlets = false;            // thousands of low points would bury the overview: off until asked for
+$('meta').textContent = `${D.title} · ${fmt(D.qa.cells)} H3 cells · ~${fmt(areaKm2, 0)} km² · ${(D.flow && D.flow.terrain_note) || (CELLFLOW ? 'terrain from cell means' : 'AHN 5 m')}`;
+$('stats').innerHTML = [[fmt(D.qa.km), CELLFLOW ? 'km drainage' : 'km streams'], [fmt(D.qa.segments), 'reaches'], [fmt(D.qa.outlets), CELLFLOW ? 'low points' : 'outlets'],
   [M4 ? fmt(D.hexes.filter(h => h.rc === 'elevated' || h.rc === 'high').length) : '–', 'cells at risk']]
   .map(([n, l]) => `<div><b class="num">${n}</b><span>${l}</span></div>`).join('');
 const DOMAIN_NAMES = {heat: 'Heat', flood: 'Flooding', air: 'Air quality', access: 'Access to care', green: 'Greenery'};
@@ -413,12 +430,19 @@ const ICON_ATLAS = (() => {                        // drawn once on a canvas: th
 })();
 const svcN = {}; (D.services || []).forEach(s => { svcN[s[2]] = (svcN[s[2]] || 0) + 1; });
 state.svc = new Set(['hospital']);
+const CHK = D.chunks && location.protocol !== 'file:' && window.innerWidth > 720 ? D.chunks : null;
+if (CHK && CHK.waterways) state.ovl.ways = true;
 const BLD_TITLE = "3D layer: the 3D BAG footprints above the preview's size cut-off that have a height. Master table: n_buildings summed over all cells.";
 $('ovl').innerHTML =
-  `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}Water flow paths</span><em>${fmt(D.qa.km)} km</em></label>` +
-  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" checked><span>${iconSvg(ICON_EXTRA.outlets)}Outlets</span><em>${D.outlets.length}</em></label>` : '') +
-  (D.bld ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
+  `<label class="chk" title="The modelled stream network and its moving drops. Works on the terrain and on the H3 cells, with any ground."><input type="checkbox" data-o="flow" checked><span>${iconSvg(ICON_EXTRA.flow)}${FLOW_NAME}</span><em>${fmt(D.qa.km)} km</em></label>` +
+  (D.outlets && D.outlets.length ? `<label class="chk"><input type="checkbox" data-o="outlets" ${CELLFLOW ? '' : 'checked'}><span>${iconSvg(ICON_EXTRA.outlets)}${CELLFLOW ? 'Low points' : 'Outlets'}</span><em>${D.outlets.length}</em></label>` : '') +
+  (STR ? `<label class="chk" title="The modelled 5 m stream network (gold/hydro/flow_paths). It exists for the ${STR.name} only; the rest of the area has the cell-to-cell drainage."><input type="checkbox" data-o="str" checked><span>${iconSvg(ICON_EXTRA.flow)}Stream network, ${STR.name}</span><em>${fmt(STR.km)} km</em></label>` +
+    `<label class="chk"><input type="checkbox" data-o="strout" checked><span>${iconSvg(ICON_EXTRA.outlets)}Outlets, ${STR.name}</span><em>${STR.outlets.length}</em></label>` +
+    `<div class="fine" style="margin:-2px 0 6px 24px"><button class="lnk" id="strgo">Go to the ${STR.name}</button></div>` : '') +
+  (D.bld || (CHK && CHK.buildings) ? `<label class="chk" title="${BLD_TITLE}"><input type="checkbox" data-o="bld" checked><span>${iconSvg(ICON_EXTRA.bld)}Buildings, real height</span><em id="bldst">loading…</em></label>` +
     `<div class="fine" id="bldnote" style="margin:-2px 0 6px 24px"></div>` : '') +
+  (CHK && CHK.waterways ? `<label class="chk" title="Every mapped ditch, canal and stream (TOP10NL). Loaded for the part in view."><input type="checkbox" data-o="ways" checked><span>${iconSvg(ICON_EXTRA.flow)}Waterways (TOP10NL)</span><em id="wayst">zoom in</em></label>` : '') +
+  (D.chunks && !CHK ? `<div class="fine" style="margin:2px 0 8px">Buildings and waterways are not loaded: this page was opened as a file${window.innerWidth <= 720 ? ' or on a small screen' : ''}. Start the local server (tools/preview/serve.py) to see them.</div>` : '') +
   SVC_KEYS.filter(k => svcN[k]).map(k => `<label class="chk"><input type="checkbox" data-s="${k}" ${state.svc.has(k) ? 'checked' : ''}>` +
     `<span>${svcIcon(k)}${SVC[k][0]}</span><em>${fmt(svcN[k])}</em></label>`).join('') +
   `<label class="rng"><span>H3 opacity</span><b id="opv" class="num">85%</b><input id="hexop" type="range" min="10" max="100" step="5" value="85" aria-label="H3 cell opacity"></label>` +
@@ -426,9 +450,10 @@ $('ovl').innerHTML =
 const NB_TOTAL = D.hexes.some(h => h.nb != null) ? D.hexes.reduce((a, h) => a + (h.nb || 0), 0) : null;
 const src = D.sources || {};
 $('foot').innerHTML =
-  `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>` +
+  (CELLFLOW ? `<p>Screening only. ${D.flow.flow_note}${STR ? ` That network and its outlets are drawn on top, in brighter blue, inside the ${STR.name}.` : ''} M4 scores are relative within this area.</p>`
+            : `<p>Screening only. Gravity flow on the AHN terrain with waterways burned in; pumps, weirs, culverts and sewers are not modelled, and polders are managed water. M4 scores are relative within this tile.</p>`) +
   `<details><summary style="cursor:pointer;color:var(--muted)">Sources and licences</summary><p style="margin-top:6px">Data: AHN (CC0) · BGT/TOP10NL water (CC BY 4.0) · CBS population (CC BY 4.0) · 3D BAG (CC BY 4.0) · OpenStreetMap contributors (ODbL) · Copernicus.${src.aerial ? ' Aerial photo: ' + src.aerial + '.' : ''}` +
-  ` Runs: flow paths ${src.flow_paths || '–'} · DTM ${src.dtm || '–'} · waterways ${src.waterways || '–'} · waterbodies ${src.waterbodies || '–'} · M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
+  ` Runs: flow paths ${src.flow_paths || '–'} ·${STR ? ` ${STR.name} flow paths ${STR.run} · ${STR.name} outlets ${STR.outletsRun || '–'} ·` : ''} DTM ${src.dtm || '–'} · waterways ${src.waterways || '–'} · waterbodies ${src.waterbodies || '–'} · M4 ${src.m4 || '–'} · master_table ${src.master_table || '–'} · services ${src.services || '–'} · green ${src.green_public || '–'}.</p></details>`;
 
 // ---- geometry helpers -----------------------------------------------------------------------------------------------
 const ex = () => state.dim === '2d' ? 0.02 : state.ex;
@@ -436,10 +461,27 @@ const WIDTH = [0, 0.8, 1.2, 1.9, 2.8, 3.8, 4.8];
 const width = o => WIDTH[Math.min(o, WIDTH.length - 1)];
 const lift = () => (1.2 + ERR) * ex() + 1.5;      // clears the mesh's own ERR too
 const pathZ = p => { const e = ex(), l = lift(); return p.map(([x, y, z]) => [x, y, z * e + l]); };
+const STR_LOOK = STR && {dmax: STR.dmax, core: [96, 214, 255, 235], halo: [60, 170, 255, 60]};   // brighter than the cell drainage
 const ADD = {depthTest: true, blend: true, blendFunc: [770, 1], depthMask: false}, ADD_Z = ADD, ADD_TOP = {...ADD, depthTest: false};
 const GAP = Math.max(2200, D.dmax / 7), TRAIL = 420;
 const LON0 = (W + E) / 2, LAT0 = (S + N) / 2;
-const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 110574;
+const MX = 111320 * Math.cos(LAT0 * Math.PI / 180), MY = 111320;      // metres per degree at the centre: for distances only
+// ---- where a lon/lat goes in the mesh layers (terrain, photo, buildings) ---------------------------------------------
+// The meshes are METER_OFFSETS around [LON0, LAT0]. deck turns such an offset into Web Mercator units as
+//   offset * (unitsPerMeter + unitsPerMeter2 * offset.y)        (scales of the origin; the same for every camera)
+// toMesh() inverts exactly that, so each vertex lands on the true Web Mercator position of its lon/lat, like the lines,
+// cells and icons, which deck places from lon/lat itself. Before, vertices were (lon - LON0) * MX, (lat - LAT0) * MY on a
+// mesh hung on one lon/lat point: deck scaled it by the latitude the camera looked at, and over 170 km the ground, photo
+// and buildings slid hundreds of metres against the lines as the view moved north or south.
+const VP0 = new WebMercatorViewport({longitude: LON0, latitude: LAT0, zoom: 0, width: 1, height: 1});
+const DSC = VP0.getDistanceScales([LON0, LAT0]), C0 = VP0.projectFlat([LON0, LAT0]);
+const [UX, UY] = DSC.unitsPerMeter, [UX2, UY2] = DSC.unitsPerMeter2;
+function toMesh(lon, lat) {
+  const c = VP0.projectFlat([lon, lat]), cx = c[0] - C0[0], cy = c[1] - C0[1];
+  const y = Math.abs(UY2) < 1e-30 ? cy / UY : (-UY + Math.sqrt(UY * UY + 4 * UY2 * cy)) / (2 * UY2);
+  return [cx / (UX + UX2 * y), y];
+}
+const MESH_AT = {coordinateSystem: COORDINATE_SYSTEM.METER_OFFSETS, coordinateOrigin: [LON0, LAT0, 0]};
 const BASE = D.zmin - 18;
 const HEXC = D.hexes.map(h => { let x = 0, y = 0; h.poly.forEach(([a, b]) => { x += a; y += b; }); return [x / h.poly.length, y / h.poly.length]; });
 // Below 100 % opacity the cells become a film laid over the real ground (photo, relief, buildings) at each cell's
@@ -469,6 +511,8 @@ let MGRID = null, TCH = null, TWALL = null;
 // Ground photo as on-demand chunk textures (build_preview.py --tiles-out). Needs http: a page opened from file://
 // may not put other local files into WebGL textures, so there the elevation colours are used instead.
 const TL = D.tiles && location.protocol !== 'file:' && !LOWQ ? D.tiles : null;
+// ground size of one pixel of the finest photo chunk (the Golden Tile build: 0.75 m; a larger area with the same chunk size: coarser)
+const PHOTO_M = TL ? (m => m < 1 ? m.toFixed(2) : m.toFixed(1))((TL.bounds[2] - TL.bounds[0]) * 111320 * Math.cos((TL.bounds[1] + TL.bounds[3]) / 2 * Math.PI / 180) / TL.k / TL.lods[TL.lods.length - 1]) : null;
 // Adaptive terrain mesh (RTIN, the "martini" scheme): a triangle is split only where the surface is more than ERR
 // metres off its plane, so flat polders take a few large triangles and dikes and the ridge keep every grid point.
 const ERR = LOWQ ? 0.6 : 0.3;
@@ -527,7 +571,8 @@ const MESH = (() => {
   const lonAt = c => w0 + (e0 - w0) * c / M, latAt = r => n0 - (n0 - s0) * r / M;
   for (let i = 0; i < nTop; i++) {
     const k = vx[i], r = (k / GS) | 0, c = k - r * GS, lon = lonAt(c), lat = latAt(r);
-    pos[i * 3] = (lon - LON0) * MX; pos[i * 3 + 1] = (lat - LAT0) * MY; pos[i * 3 + 2] = t[k];
+    const xy = toMesh(lon, lat);
+    pos[i * 3] = xy[0]; pos[i * 3 + 1] = xy[1]; pos[i * 3 + 2] = t[k];
     uv[i * 2] = (lon - W) / (E - W); uv[i * 2 + 1] = (N - lat) / (N - S) * D.texRows / (D.texRows + 2);
     const cl = Math.max(c - 2, 0), cr = Math.min(c + 2, M), ru = Math.max(r - 2, 0), rd = Math.min(r + 2, M);
     const nx = -(t[r * GS + cr] - t[r * GS + cl]) / ((cr - cl) * dx), ny = (t[ru * GS + c] - t[rd * GS + c]) / ((rd - ru) * dy);
@@ -535,7 +580,7 @@ const MESH = (() => {
     nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = 1 / l;
   }
   ring.forEach((k, j) => {
-    const r = (k / GS) | 0, c = k - r * GS, x = (lonAt(c) - LON0) * MX, y = (latAt(r) - LAT0) * MY;
+    const r = (k / GS) | 0, c = k - r * GS, [x, y] = toMesh(lonAt(c), latAt(r));
     const nx = c === 0 ? -1 : c === M ? 1 : 0, ny = r === 0 ? 1 : r === M ? -1 : 0, l = Math.hypot(nx, ny) || 1;
     for (const [q, zz] of [[0, t[k]], [1, BASE]]) {
       const i = nTop + j * 2 + q;
@@ -579,7 +624,7 @@ const MESH = (() => {
   return {attributes: {POSITION: {value: pos, size: 3}, NORMAL: {value: nor, size: 3}, TEXCOORD_0: {value: uv, size: 2}},
           indices: {value: idx, size: 1}};
 })();
-const TERRAIN = [{p: [LON0, LAT0, 0]}];
+const TERRAIN = [{p: [0, 0, 0]}];                  // one instance at the origin of MESH_AT
 
 // ---- layers ---------------------------------------------------------------------------------------------------------
 // Layers whose inputs did not change are handed back as the same instance, so deck skips them; only the moving
@@ -618,15 +663,15 @@ class DropsLayer extends TripsLayer {
 }
 DropsLayer.layerName = 'DropsLayer';
 DropsLayer.defaultProps = {period: 1000};
-function waterLayers(id, data, getPath, timeScale, hmax, film) {
+function waterLayers(id, data, getPath, timeScale, hmax, film, own) {
   const e = ex(), L = [], ut = {getPath: [e, state.dim, state.extrude, state.ind, !!film]};
   const ADD = film ? ADD_TOP : ADD_Z;
-  L.push(keep(id + '-halo', ut, () => new PathLayer({id: id + '-halo', data, getPath, getColor: [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
+  L.push(keep(id + '-halo', ut, () => new PathLayer({id: id + '-halo', data, getPath, getColor: own ? own.halo : [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
     widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})));
-  L.push(keep(id + '-core', ut, () => new PathLayer({id: id + '-core', data, getPath, getColor: [178, 218, 240, 175], getWidth: d => width(d.o),
-    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams',
+  L.push(keep(id + '-core', ut, () => new PathLayer({id: id + '-core', data, getPath, getColor: own ? own.core : [178, 218, 240, 175], getWidth: d => width(d.o),
+    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams' || id === 'gstreams',
     parameters: ADD, updateTriggers: ut})));
-  const span = timeScale === 1 ? D.dmax : hmax, gap = timeScale === 1 ? GAP : Math.max(3, hmax / 8);
+  const span = own ? own.dmax : timeScale === 1 ? D.dmax : hmax, gap = own ? Math.max(2200, own.dmax / 7) : timeScale === 1 ? GAP : Math.max(3, hmax / 8);
   const n = Math.ceil(span / gap) + 1, now = state.t * (timeScale === 1 ? 1 : 1 / 260);
   L.push(new DropsLayer({
     id: `${id}-drops`, data, getPath, getTimestamps: d => d.t, getColor: [235, 246, 252, 190],
@@ -649,22 +694,31 @@ function layers() {
     const TMAT = {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]};
     if (TL && state.ground === 'photo') {
       TCH.forEach((c, i) => L.push(keep('terrain-' + i, [e, c.lod], () => new SimpleMeshLayer({
-        id: 'terrain-' + i, data: TERRAIN, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+        id: 'terrain-' + i, data: TERRAIN, ...MESH_AT, mesh: c.mesh, texture: c.img, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
         getColor: c.img ? [255, 255, 255] : [62, 76, 62], material: TMAT,
         textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16, [10242]: 33071, [10243]: 33071}, updateTriggers: {getScale: e}}))));
-      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, mesh: TWALL, getPosition: d => d.p,
+      L.push(keep('terrain-walls', [e], () => new SimpleMeshLayer({id: 'terrain-walls', data: TERRAIN, ...MESH_AT, mesh: TWALL, getPosition: d => d.p,
         getScale: [1, 1, e], getColor: [24, 33, 29], material: TMAT, updateTriggers: {getScale: e}})));
     } else L.push(keep('terrain', [e, state.ground], () => new SimpleMeshLayer({
-      id: 'terrain', data: TERRAIN, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
+      id: 'terrain', data: TERRAIN, ...MESH_AT, mesh: MESH, texture: state.ground === 'photo' ? D.texA : D.tex, getPosition: d => d.p, getScale: [1, 1, e], pickable: true,
       getColor: [255, 255, 255], material: {ambient: 0.62, diffuse: 0.5, shininess: 6, specularColor: [30, 34, 32]},
       textureParameters: {[10241]: 9987, [10240]: 9729, [34046]: 16}, updateTriggers: {getScale: e}})));
+    if (CHK && bldShown() && state.ovl.bld && VS.zoom >= CH_ZOOM.b - 0.5) for (const [f, c] of CHB) {
+      const cnt = c.d && c.d.mesh ? bldCount(c.d) : 0;
+      if (cnt) L.push(keep('bld-' + f, [c.d.k, cnt, state.ground], () => new LodMeshLayer({
+        id: 'bld-' + f, data: TERRAIN, ...MESH_AT, mesh: c.d.mesh, drawCount: cnt, getPosition: d => d.p, getColor: [228, 223, 214],
+        pickable: DEV.has('pick'),                  // #pick: only for the alignment check (tools/preview/align.js)
+        texture: state.ground === 'photo' ? c.d.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
+        material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
+    }
     if (BMESH && bldShown() && (BLDN = bldCount())) L.push(keep('buildings', [BMESH_K, state.ground, BLDN], () => new LodMeshLayer({
-      id: 'buildings', data: TERRAIN, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
+      id: 'buildings', data: TERRAIN, ...MESH_AT, mesh: BMESH, drawCount: BLDN, getPosition: d => d.p, getColor: [228, 223, 214],
       texture: state.ground === 'photo' ? BLD.tex : null, textureParameters: {[10241]: 9728, [10240]: 9728},
       material: {ambient: 0.5, diffuse: 0.62, shininess: 16, specularColor: [44, 44, 42]}})));
   }
   if (state.mode === 'terrain') {
     if (state.ovl.flow) L.push(...waterLayers('streams', D.paths, d => pathZ(d.p), 1));
+    if (STR && state.ovl.str) L.push(...waterLayers('gstreams', STR.paths, d => pathZ(d.p), 1, 0, false, STR_LOOK));
   } else {
     const tk = state.trace && state.trace.k;
     const shape = [U, e, state.dim, state.extrude, state.ind, tk, FV], fill = [state.ind, tk, state.cell, state.hexop, FV];
@@ -679,10 +733,19 @@ function layers() {
     if (!U) L.push(new PathLayer({id: 'outline', data: D.outline, getPath: d => d.concat([d[0]]).map(([x, y]) => [x, y, 1]),
       getColor: [236, 235, 231, 40], getWidth: 1, widthUnits: 'pixels'}));
   }
+  if (CHK && state.ovl.ways && VS.zoom >= CH_ZOOM.w - 0.5) for (const [f, c] of CHW) if (c.d)
+    L.push(keep('ways-' + f, [c.d.k, state.dim, state.mode, U], () => new PathLayer({
+      id: 'ways-' + f, data: waysData(c.d), _pathType: 'open', getColor: [126, 196, 232, 170], getWidth: 1.4, widthUnits: 'pixels',
+      widthMinPixels: 0.8, parameters: U ? ADD_TOP : {depthTest: true, depthMask: false}})));
   const zOn = (p) => state.mode === 'terrain' ? p[2] * e + lift() + 4 : 6;
-  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
+  if (state.mode === 'terrain' && state.ovl.outlets && D.outlets && D.outlets.length && (!CELLFLOW || VS.zoom >= 10.5)) L.push(keep('outlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
     id: 'outlets', data: D.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
     radiusUnits: 'pixels', filled: true, getFillColor: [12, 13, 14, 220], stroked: true, getLineColor: [159, 205, 230],
+    lineWidthUnits: 'pixels', getLineWidth: 1.5, pickable: true, parameters: {depthTest: false},
+    updateTriggers: {getPosition: [e, state.dim, state.mode]}})));
+  if (STR && state.mode === 'terrain' && state.ovl.strout) L.push(keep('goutlets', [e, state.dim, state.mode], () => new ScatterplotLayer({
+    id: 'goutlets', data: STR.outlets, getPosition: d => [d.p[0], d.p[1], zOn(d.p)], getRadius: d => 2.5 + d.o * 1.3,
+    radiusUnits: 'pixels', filled: true, getFillColor: [12, 13, 14, 220], stroked: true, getLineColor: [96, 214, 255],
     lineWidthUnits: 'pixels', getLineWidth: 1.5, pickable: true, parameters: {depthTest: false},
     updateTriggers: {getPosition: [e, state.dim, state.mode]}})));
   if (state.svc.size && D.services) L.push(keep('services', [e, state.dim, state.mode, U, [...state.svc].sort()], () => new IconLayer({
@@ -708,6 +771,13 @@ async function loadBuildings() {
   if (DEV.has('failbld')) throw new Error('forced by #failbld');
   const bin = Uint8Array.from(atob(D.bld.gz), c => c.charCodeAt(0));
   const buf = await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  BLD = decodeBuildings(buf, D.bounds, !!D.bld.rgb);
+  placeBuildings();
+}
+// One block of building parts (build_preview.pack_buildings) -> vertex arrays. `B` = [west, south, east, north] the
+// uint16 coordinates are spread over: the whole tile for the one-blob build, the square itself for a chunk file.
+function decodeBuildings(buf, B, hasRgb) {
+  const [W, S, E, N] = B;
   const u8 = new Uint8Array(buf), n = new DataView(buf).getUint32(0, true); let o = 4;
   const u16 = (off, len) => new Uint16Array(buf.slice(off, off + len * 2));
   const nExt = u8.subarray(o, o + n); o += n;
@@ -718,22 +788,24 @@ async function loadBuildings() {
   for (let i = 0; i < n; i++) { totV += nV[i]; totT += nTri[i]; wallV += nExt[i] * 4; }
   const Q = u16(o, totV * 2); o += totV * 4;
   const T = u8.subarray(o, o + totT * 3); o += totT * 3;
-  const RGB = D.bld.rgb ? u8.subarray(o, o + n * 3) : null;
+  const RGB = hasRgb ? u8.subarray(o, o + n * 3) : null;
   const AW = 1024, AH = Math.ceil(2 * n / AW);
   const NV = totV + wallV, pos = new Float32Array(NV * 3), nor = new Float32Array(NV * 3);
   const uv = new Float32Array(NV * 2);
   const ground = new Float32Array(NV), rel = new Float32Array(NV), idx = new Uint32Array(totT * 3 + wallV / 4 * 6);
-  const X = q => (W + q / 65535 * (E - W) - LON0) * MX, Y = q => (N - q / 65535 * (N - S) - LAT0) * MY;
   const lonQ = q => W + q / 65535 * (E - W), latQ = q => N - q / 65535 * (N - S);
   const side = new Float32Array(n), i0 = new Uint32Array(n + 1);   // per building: footprint size (m) and its index range
+  const cen = new Float64Array(n * 2);                              // its centre as lon / lat (alignment check only)
   let v = 0, k = 0, qv = 0, qt = 0;
   for (let b = 0; b < n; b++) {
     const nv = nV[b], ne = nExt[b], h = hdm[b] / 10;
     i0[b] = k;
-    let g = Infinity, x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity;
+    let g = Infinity, x0b = Infinity, x1b = -Infinity, y0b = Infinity, y1b = -Infinity, sl = 0, sa = 0;
+    for (let j = 0; j < ne; j++) { sl += lonQ(Q[(qv + j) * 2]); sa += latQ(Q[(qv + j) * 2 + 1]); }
+    cen[b * 2] = sl / ne; cen[b * 2 + 1] = sa / ne;
     for (let j = 0; j < ne; j++) {
       g = Math.min(g, zMeshAt(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1])));
-      const bx = X(Q[(qv + j) * 2]), by = Y(Q[(qv + j) * 2 + 1]);
+      const [bx, by] = toMesh(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1]));
       x0b = Math.min(x0b, bx); x1b = Math.max(x1b, bx); y0b = Math.min(y0b, by); y1b = Math.max(y1b, by);
     }
     side[b] = Math.max(x1b - x0b, y1b - y0b, h);    // what the building spans on screen: its footprint, or its height
@@ -741,7 +813,8 @@ async function loadBuildings() {
     const ru = ((2 * b) % AW + 0.5) / AW, rv = (Math.floor(2 * b / AW) + 0.5) / AH;
     const wu = ((2 * b + 1) % AW + 0.5) / AW, wv = (Math.floor((2 * b + 1) / AW) + 0.5) / AH;
     for (let j = 0; j < nv; j++) {                  // roof
-      pos[v * 3] = X(Q[(qv + j) * 2]); pos[v * 3 + 1] = Y(Q[(qv + j) * 2 + 1]); nor[v * 3 + 2] = 1;
+      const xy = toMesh(lonQ(Q[(qv + j) * 2]), latQ(Q[(qv + j) * 2 + 1]));
+      pos[v * 3] = xy[0]; pos[v * 3 + 1] = xy[1]; nor[v * 3 + 2] = 1;
       uv[v * 2] = ru; uv[v * 2 + 1] = rv;
       ground[v] = g; rel[v] = h; v++;
     }
@@ -770,6 +843,7 @@ async function loadBuildings() {
   const sorted = new Uint32Array(k), LOD_SIDE = new Float32Array(n), LOD_END = new Uint32Array(n);
   let w = 0;
   order.forEach((b, r) => { sorted.set(idx.subarray(i0[b], i0[b + 1]), w); w += i0[b + 1] - i0[b]; LOD_SIDE[r] = side[b]; LOD_END[r] = w; });
+  const centres = order.slice(0, 300).map(b => [cen[b * 2], cen[b * 2 + 1]]);
   idx.set(sorted);
   let tex = null;
   if (RGB) {                                        // roof: the photo colour, lifted a little; walls: paler and greyer
@@ -782,33 +856,104 @@ async function loadBuildings() {
     }
     cv.getContext('2d').putImageData(im, 0, 0); tex = cv;
   }
-  BLD = {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END};
-  placeBuildings();
+  return {pos, nor, uv, tex, ground, rel, idx: idx.subarray(0, k), nv: v, n, LOD_SIDE, LOD_END, k: 0, mesh: null, centres};
 }
-function placeBuildings() {                         // z = ground x relief + real height (re-run when relief changes)
-  if (!BLD) return;
-  const e = ex(), {pos, ground, rel} = BLD, deep = 1 + 0.12 * e;   // wall feet go deeper with the relief
-  for (let i = 0; i < BLD.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
-  BMESH = {attributes: {POSITION: {value: pos.slice(0, BLD.nv * 3), size: 3}, NORMAL: {value: BLD.nor.subarray(0, BLD.nv * 3), size: 3},
-                        TEXCOORD_0: {value: BLD.uv.subarray(0, BLD.nv * 2), size: 2}},
-           indices: {value: BLD.idx, size: 1}};
-  BMESH_K++;
-  draw();
+function placeOne(b) {                              // z = ground x relief + real height (re-run when relief changes)
+  const e = ex(), {pos, ground, rel} = b, deep = 1 + 0.12 * e;     // wall feet go deeper with the relief
+  for (let i = 0; i < b.nv; i++) pos[i * 3 + 2] = ground[i] * e + (rel[i] < 0 ? rel[i] * deep : rel[i]);
+  b.mesh = {attributes: {POSITION: {value: pos.slice(0, b.nv * 3), size: 3}, NORMAL: {value: b.nor.subarray(0, b.nv * 3), size: 3},
+                         TEXCOORD_0: {value: b.uv.subarray(0, b.nv * 2), size: 2}},
+            indices: {value: b.idx, size: 1}};
+  b.k++;
+}
+function placeBuildings() {
+  if (BLD) { placeOne(BLD); BMESH = BLD.mesh; BMESH_K++; }
+  for (const c of CHB.values()) if (c.d) placeOne(c.d);
+  for (const c of CHW.values()) if (c.d) c.d.k++;                   // the waterways sit on the same ground
+  if (BLD || CHB.size || CHW.size) draw();
 }
 
 // How many indices of the size-ordered building mesh a view needs: buildings smaller than ~1.3 screen pixels are left out.
 // At street level that is all of them; in the overview of the whole tile it is a few per cent of the triangles.
-function bldCount() {
-  if (!BLD) return 0;
+function bldCount(B = BLD) {
+  if (!B) return 0;
   const zq = Math.floor(VS.zoom * 2) / 2;           // in half-zoom steps, so the level changes rarely while zooming
   const min = 1.3 * 40075016.686 * Math.cos(VS.latitude * Math.PI / 180) / (512 * Math.pow(2, zq));
-  let lo = 0, hi = BLD.n;                           // LOD_SIDE is descending: first rank whose side is below the limit
-  while (lo < hi) { const m = (lo + hi) >> 1; if (BLD.LOD_SIDE[m] >= min) lo = m + 1; else hi = m; }
-  return lo ? BLD.LOD_END[lo - 1] : 0;
+  let lo = 0, hi = B.n;                             // LOD_SIDE is descending: first rank whose side is below the limit
+  while (lo < hi) { const m = (lo + hi) >> 1; if (B.LOD_SIDE[m] >= min) lo = m + 1; else hi = m; }
+  return lo ? B.LOD_END[lo - 1] : 0;
 }
 let BLDN = -1;
-function bldLodSoon() { if (BLD && bldShown() && groundOn() && bldCount() !== BLDN) draw(); }
+let BLDZ = -1;                                      // the half-zoom step the building detail was last drawn for
+function bldLodSoon() {
+  const zq = Math.floor(VS.zoom * 2);
+  if ((BLD || CHB.size) && bldShown() && groundOn() && zq !== BLDZ) { BLDZ = zq; draw(); }
+}
 window.__bld = () => BLD && ({buildings: BLD.n, indices: BLD.idx.length, drawn: BLDN});
+
+// ---- a whole study area: buildings and waterways come in files and are loaded for the part in view -------------------
+// Only when the page is served (a page opened as a file cannot fetch its neighbours) and not on a phone.
+const CHB = new Map(), CHW = new Map();             // file name -> {f, d: decoded or null while loading, last: when wanted}
+const CH_ZOOM = {b: 12.6, w: 11.2}, CH_MAX = {b: 28, w: 20};
+let chT = 0, chBusy = 0;
+function chunkSoon() { if (CHK && !chT) chT = setTimeout(() => { chT = 0; updateChunks(); }, 220); }
+async function gunzip(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+function decodeWays(buf, [w, s, e, n]) {            // u32 n | u16 vertices per line | u16 lon, lat over the bounds
+  const k = new DataView(buf).getUint32(0, true), cnt = new Uint16Array(buf.slice(4, 4 + 2 * k)), start = new Uint32Array(k);
+  let tot = 0; for (let i = 0; i < k; i++) { start[i] = tot; tot += cnt[i]; }
+  const q = new Uint16Array(buf.slice(4 + 2 * k, 4 + 2 * k + 4 * tot));
+  const lon = new Float64Array(tot), lat = new Float64Array(tot), g = new Float32Array(tot);
+  for (let i = 0; i < tot; i++) { lon[i] = w + q[2 * i] / 65535 * (e - w); lat[i] = n - q[2 * i + 1] / 65535 * (n - s); g[i] = zMeshAt(lon[i], lat[i]); }
+  return {n: k, start, lon, lat, g, tot, k: 0};
+}
+function waysData(c) {                              // binary path data on the drawn ground, for the current relief
+  const e = ex(), l = lift() + 2, on = groundOn(), p = new Float64Array(c.tot * 3);
+  for (let i = 0; i < c.tot; i++) { p[3 * i] = c.lon[i]; p[3 * i + 1] = c.lat[i]; p[3 * i + 2] = on ? c.g[i] * e + l : 4; }
+  return {length: c.n, startIndices: c.start, attributes: {getPath: {value: p, size: 3}}};
+}
+function updateChunks() {
+  if (!CHK || GLDEAD) return;
+  const vp = dk.getViewports && dk.getViewports()[0]; if (!vp) return;
+  const [vw, vs, ve, vn] = vp.getBounds(), d2 = f => Math.hypot(((f.b[0] + f.b[2]) / 2 - VS.longitude) * MX, ((f.b[1] + f.b[3]) / 2 - VS.latitude) * MY);
+  const now = performance.now();
+  for (const [kind, map, layer, on] of [['b', CHB, CHK.buildings, state.ovl.bld && bldShown() && groundOn()], ['w', CHW, CHK.waterways, state.ovl.ways]]) {
+    if (!layer) continue;
+    const want = on && VS.zoom >= CH_ZOOM[kind] ? layer.files.filter(f => f.b[0] < ve && f.b[2] > vw && f.b[1] < vn && f.b[3] > vs)
+      .sort((p, q) => d2(p) - d2(q)).slice(0, CH_MAX[kind]) : [];
+    for (const f of want) {
+      const c = map.get(f.f);
+      if (c) { c.last = now; continue; }
+      if (chBusy >= 4) continue;                    // the rest follows when these are in (chunkSoon below)
+      const rec = {f, d: null, last: now}; map.set(f.f, rec); chBusy++;
+      gunzip(`${CHK.dir}/${f.f}`).then(buf => {
+        rec.d = kind === 'b' ? decodeBuildings(buf, f.b, !!CHK.buildings.rgb) : decodeWays(buf, f.b);
+        if (kind === 'b') placeOne(rec.d);
+      }).catch(err => { console.warn('chunk', err); map.delete(f.f); })
+        .finally(() => { chBusy--; chunkStatus(); draw(); chunkSoon(); });
+    }
+    if (map.size > CH_MAX[kind] * 1.6)              // forget the squares that have been out of view the longest
+      [...map.values()].filter(c => c.d && c.last < now).sort((p, q) => p.last - q.last).slice(0, map.size - CH_MAX[kind])
+        .forEach(c => map.delete(c.f.f));
+  }
+  chunkStatus();
+}
+function chunkStatus() {
+  const em = $('bldst'), note = $('bldnote');
+  if (CHK && CHK.buildings && em) {
+    const got = [...CHB.values()].filter(c => c.d), n = got.reduce((a, c) => a + c.d.n, 0);
+    em.textContent = VS.zoom < CH_ZOOM.b ? 'zoom in' : chBusy ? 'loading…' : fmt(n);
+    note.textContent = `${fmt(CHK.buildings.n)} buildings (3D) of ${fmt(CHK.buildings.total)} in the table, loaded for the part in view from zoom ${CH_ZOOM.b}. Now: ${fmt(n)} in ${got.length} squares.`;
+  }
+  const wy = $('wayst');
+  if (CHK && CHK.waterways && wy) wy.textContent = VS.zoom < CH_ZOOM.w ? 'zoom in' : `${fmt([...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0))} lines`;
+}
+window.__bldCentres = () => [...CHB].filter(([, c]) => c.d).map(([f, c]) => [f, c.d.centres]);
+window.__chunks = () => CHK && ({b: [...CHB.values()].filter(c => c.d).length, parts: [...CHB.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0),
+                                 w: [...CHW.values()].filter(c => c.d).length, lines: [...CHW.values()].reduce((a, c) => a + (c.d ? c.d.n : 0), 0), busy: chBusy});
 
 // ---- ground photo on demand: every chunk loads the texture size its place on screen needs --------------------------
 const LODS = {active: 0, last: 0};
@@ -858,8 +1003,10 @@ function lodSoon() { if (TL && !lodT) lodT = setTimeout(() => { lodT = 0; update
 
 // ---- drop water + inspect --------------------------------------------------------------------------------------------
 const SNAP = 600;
-const VX = []; D.paths.forEach((p, i) => p.p.forEach((_, j) => VX.push(i, j)));
-const BY_ID = new Map(D.paths.map((p, i) => [p.id, i]));
+// A network to follow: its reaches, their vertices as (reach, vertex) pairs, and the reach index by id.
+const netOf = paths => { const vx = []; paths.forEach((p, i) => p.p.forEach((_, j) => vx.push(i, j)));
+  return {paths, vx, byId: new Map(paths.map((p, i) => [p.id, i]))}; };
+const NET = netOf(D.paths), NET_STR = STR ? {...netOf(STR.paths), str: true} : null;
 const metres = pts => { const t = [0]; for (let k = 1; k < pts.length; k++)
   t.push(t[k - 1] + Math.hypot((pts[k][0] - pts[k - 1][0]) * MX, (pts[k][1] - pts[k - 1][1]) * MY)); return t; };
 let traceN = 0;
@@ -871,29 +1018,35 @@ function nearest(lon, lat, pts, stride, get) {
   }
   return [best, Math.sqrt(bd)];
 }
-function traceFrom(lon, lat) {
-  const [k, d] = nearest(lon, lat, VX, 2, k => D.paths[VX[k]].p[VX[k + 1]]);
+// Where the 5 m stream network of a part of the area is shown and a reach of it is about as near as the page's own
+// lines, the click follows that network: it is the finer of the two.
+const STR_BIAS = 150;
+function traceFrom(lon, lat, on) {                // on: the click hit a line of that network ('str' or 'own')
+  const near = N => nearest(lon, lat, N.vx, 2, k => N.paths[N.vx[k]].p[N.vx[k + 1]]);
+  let N = NET, [k, d] = on === 'str' ? [-1, Infinity] : on === 'own' || state.ovl.flow || !NET_STR ? near(NET) : [-1, Infinity];
+  if (on === 'str') { N = NET_STR; [k, d] = near(NET_STR); }
+  else if (on !== 'own' && NET_STR && state.ovl.str) { const [k2, d2] = near(NET_STR); if (k2 >= 0 && d2 <= SNAP && d2 <= d + STR_BIAS) { N = NET_STR; k = k2; d = d2; } }
   if (k < 0 || d > SNAP) return {miss: true, d, k: ++traceN};
-  const n = {i: VX[k], j: VX[k + 1]}, pts = [], cells = [], seen = new Set();
+  const VX = N.vx, n = {i: VX[k], j: VX[k + 1]}, pts = [], cells = [], seen = new Set();
   let i = n.i, first = true, len = 0, z0 = null, z1 = null, reaches = 0;
   for (let guard = 0; i !== undefined && guard < 5000; guard++) {
-    const p = D.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;
+    const p = N.paths[i], frac = first ? n.j / Math.max(p.p.length - 1, 1) : 0;
     if (first) z0 = p.z0 + (p.z1 - p.z0) * frac;
     len += p.len * (1 - frac); z1 = p.z1; reaches++;
     pts.push(...p.p.slice(first ? n.j : 0));
     for (const c of p.h.slice(Math.floor(frac * p.h.length))) if (!seen.has(c)) { seen.add(c); cells.push(c); }
     first = false;
     if (p.ds < 0) break;
-    i = BY_ID.get(p.ds);
+    i = N.byId.get(p.ds);
   }
   const hpts = cells.map(c => [...HEXC[c], D.hexes[c].z]);
   return {k: ++traceN, pts, ts: metres(pts), hpts, hts: metres(hpts), cells, hit: new Set(cells), len, z0, z1, reaches,
-          open: i === undefined, snap: d};
+          open: i === undefined, snap: d, str: !!N.str};
 }
 function inspect(lon, lat, o = {}) {              // o.cell: a known cell; o.follow false: no follow flight; o.moved: the caller moves the camera
   const [c, dc] = nearest(lon, lat, HEXC, 1, k => HEXC[k]);
   state.cell = o.cell != null ? o.cell : c >= 0 && dc < 320 ? c : null;
-  state.trace = traceFrom(lon, lat);
+  state.trace = traceFrom(lon, lat, o.net);
   state.at = [lon, lat];
   renderInspector();
   document.body.classList.add('inspecting'); document.body.classList.remove('sheet');
@@ -981,7 +1134,7 @@ function closeInspector() {
 function renderInspector() {
   const T = state.trace, c = state.cell, h = c == null ? null : D.hexes[c];
   window.__dropInfo = T && {miss: !!T.miss, km: T.len && +(T.len / 1000).toFixed(2), cells: T.cells && T.cells.length,
-                           reaches: T.reaches, cell: h && h.id};
+                           reaches: T.reaches, cell: h && h.id, str: !!T.str, snap: T.snap && Math.round(T.snap)};
   if (!T) return;
   $('ih').textContent = h ? (h.rc && h.rc !== 'unknown' ? `${h.rc[0].toUpperCase() + h.rc.slice(1)} risk cell` : 'Cell') : 'Outside the cells';
   $('iid').textContent = h ? `${h.id} · ${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E` : `${fmt(state.at[1], 4)} N, ${fmt(state.at[0], 4)} E`;
@@ -1003,7 +1156,7 @@ function renderInspector() {
             `<div><b class="num">${fmt(nb)}</b><span>buildings</span></div>` : '') + `</div>` +
       (M4 ? `<div class="cls">${CLASSES.filter(k => cls[k]).map(k => `<i style="flex:${cls[k]};background:${RC[k]}"></i>`).join('')}</div>` +
             `<div class="fine" style="margin-top:2px">${CLASSES.filter(k => cls[k]).map(k => `${k} ${cls[k]}`).join(' · ')}</div>` : '') +
-      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}Snapped to the nearest reach (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
+      `<div class="fine">${M4 ? 'Residents, buildings and risk classes are those of the cells the water crosses on its way down. ' : ''}Snapped to the nearest reach${T.str ? ` of the 5 m stream network (${STR.name})` : CELLFLOW ? ' of the cell-to-cell drainage' : ''} (${fmt(T.snap, 0)} m). ${fmt(T.z0, 1)} → ${fmt(T.z1, 1)} m NAP.</div></div>`;
   }
   // the cell's profile
   if (h) {
@@ -1126,10 +1279,11 @@ function missReasons(k) {                          // the most common missing_re
   return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r]) => r).join(' / ');
 }
 function unknownWhy() {                            // what the unknown cells have in common, read from their missing_reason fields
-  const c = {}; let n = 0;
-  D.hexes.forEach((h, i) => { if (rcOf(i) !== 'unknown') return; n++; const seen = new Set();
-    for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); c[r] = (c[r] || 0) + 1; } } });
-  const top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
+  const c = {}, all = {}; let n = 0;
+  D.hexes.forEach((h, i) => { const unk = rcOf(i) === 'unknown'; if (unk) n++; const seen = new Set();
+    for (const e of Object.values(IND)) { const r = e.miss && e.miss[i]; if (r && !seen.has(r)) { seen.add(r); all[r] = (all[r] || 0) + 1; if (unk) c[r] = (c[r] || 0) + 1; } } });
+  // a reason every cell has (an input missing for the whole run) says nothing about why these cells are unknown
+  const top = Object.entries(c).filter(([r]) => all[r] < D.hexes.length).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, m]) => `${r} (${fmt(m)})`);
   return {n, text: top.length ? ` Seen in these cells: ${top.join(', ')}.` : ''};
 }
 const UNK = M4 ? unknownWhy() : {n: 0, text: ''};
@@ -1137,7 +1291,7 @@ function renderLegend() {
   const k = state.mode === 'terrain' ? (state.ground === 'photo' ? 'photo' : 'elevation') : state.ind;
   let body = '';
   if (k === 'photo') {
-    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? 'down to 0.75 m pixels as you zoom in' : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
+    body = `<div class="note" style="margin-top:0">Aerial photo, ${TL ? `down to ${PHOTO_M} m pixels as you zoom in` : '3 m pixels'}, lit by the terrain. Switch Ground to elevation for the height colours.</div>`;
   } else if (k === 'elevation') {
     body = `<div class="ramp" style="background:linear-gradient(90deg,${pal.map(([s, c]) => `rgb(${c}) ${Math.round(Math.pow(s, 1 / 0.55) * 100)}%`).join(',')})"></div>` +
       `<div class="ticks tab"><span>${fmt(D.zmin, 0)}</span><span>${fmt((D.zmin + D.zmax) / 2, 0)}</span><span>${fmt(D.zmax, 0)}+</span></div>`;
@@ -1164,7 +1318,8 @@ function renderLegend() {
   const fbar = filterOn() ? `<div class="fbar"><span class="pill">${fmt((mask(), MASKN))} of ${fmt(D.hexes.length)} cells</span>` +
     `<span class="gov" style="margin:0">${filterText()}${state.mode === 'terrain' ? ' (shown on H3 cells)' : ''}</span><button class="lnk" data-clear="1">Clear filter</button></div>` : '';
   $('legend').innerHTML = `<div><span class="t">${labelOf(k)}</span>${u ? `<span class="u">${u}</span>` : ''}</div>${body}${fbar}` +
-    `<div class="foot">${state.ovl.flow ? `<span><i></i>Water flow, width by stream order</span>` : ''}` +
+    `<div class="foot">${state.ovl.flow ? `<span><i></i>${CELLFLOW ? 'Cell-to-cell drainage, width by order' : 'Water flow, width by stream order'}</span>` : ''}` +
+    `${STR && state.ovl.str && state.mode === 'terrain' ? `<span><i style="background:#60d6ff"></i>5 m stream network (${STR.name})</span>` : ''}` +
     `${state.trace && !state.trace.miss ? `<span><i style="background:#d2b07a"></i>Selected path</span>` : ''}</div>`;
 }
 $('legend').addEventListener('click', ev => {      // the legend is rebuilt on every change, so one listener for all of it
@@ -1182,10 +1337,13 @@ if (window.WebGL2RenderingContext) {
   };
 }
 // the opening view of each mode; Reset, the 2D/3D switch and the first frame all use it
+// The opening view was tuned on the Golden Tile (~25 km across). A larger area opens further out by the same proportion.
+const SPAN_KM = Math.max((D.bounds[2] - D.bounds[0]) * MX, (D.bounds[3] - D.bounds[1]) * MY) / 1000;
+const DZ = Math.max(0, Math.log2(SPAN_KM / 25)), DK = Math.pow(2, DZ);
 const home = (dim = state.dim) => {
   const d3 = dim === '3d';
-  return {longitude: LON0 + (d3 && !NARROW ? -0.005 : 0), latitude: LAT0 - (d3 ? (NARROW ? 0.024 : 0.03) : 0),
-          zoom: d3 ? (NARROW ? 9.25 : 10.95) : (NARROW ? 9.15 : 10.5), pitch: d3 ? 55 : 0, bearing: d3 ? (NARROW ? -8 : -20) : 0};
+  return {longitude: LON0 + (d3 && !NARROW ? -0.005 : 0) * DK, latitude: LAT0 - (d3 ? (NARROW ? 0.024 : 0.03) : 0) * DK,
+          zoom: (d3 ? (NARROW ? 9.25 : 10.95) : (NARROW ? 9.15 : 10.5)) - DZ, pitch: d3 ? 55 : 0, bearing: d3 ? (NARROW ? -8 : -20) : 0};
 };
 function applyKv(kv, live) {                       // shareable state from the hash; unknown or invalid values are ignored
   const okInd = k => k === 'elevation' || (k === 'risk_class' ? !!M4 : !!IND[k]);
@@ -1194,7 +1352,7 @@ function applyKv(kv, live) {                       // shareable state from the h
   if (kv.dim === '2d' || kv.dim === '3d') { if (live) setDim(kv.dim); else state.dim = kv.dim; }
 }
 applyKv(HASH.kv, false);
-let VS = {...home(), maxPitch: 80, minZoom: 8, maxZoom: 16};
+let VS = {...home(), maxPitch: 80, minZoom: DZ ? 9.15 - DZ - 1.2 : 8, maxZoom: 16};
 const lighting = new LightingEffect({
   ambient: new AmbientLight({color: [255, 255, 255], intensity: 1.0}),
   sun: new DirectionalLight({color: [255, 246, 232], intensity: 1.3, direction: [-1, 2, -2.2]})
@@ -1231,7 +1389,10 @@ try {
     onClick: (info, ev) => {
       if (ev && (ev.rightButton || (ev.srcEvent && ev.srcEvent.button === 2))) return;   // the right button only turns the view
       const pk = dk.pickObject({x: info.x, y: info.y, radius: 2, unproject3D: true});   // only clicks on the tile itself
-      if (pk && pk.coordinate) inspect(pk.coordinate[0], pk.coordinate[1]);
+      if (!pk || !pk.coordinate) return;
+      // a click on (or a few pixels from) a water line follows that line, whichever network is nearer otherwise
+      const ln = state.mode === 'terrain' && dk.pickObject({x: info.x, y: info.y, radius: 8, layerIds: ['gstreams-core', 'streams-core']});
+      inspect(pk.coordinate[0], pk.coordinate[1], ln ? {net: ln.layer.id === 'gstreams-core' && NET_STR ? 'str' : 'own'} : {});
     },
     onHover: ({object, layer, x, y, index}) => {
       if (!object || !layer || layer.id.startsWith('terrain') || layer.id === 'buildings') { tip.style.display = 'none'; return; }
@@ -1240,8 +1401,9 @@ try {
         const k = state.ind;
         h = `<b>${labelOf(k)}</b> ${k === 'elevation' ? fmt(object.z, 1) + ' m' : k === 'risk_class' ? (object.rc || 'unknown') : fmtv(k, IND[k].vals[index]) + ' ' + (IND[k].unit === '0..1' ? '' : unitTxt(k))}`;
       } else if (layer.id === 'services') h = `<b>${SVC[object[2]][0].replace(/ \(OSM\)$/, '').replace(/ies$/, 'y').replace(/s$/, '')}</b>${object[3] ? ' · ' + object[3] : ''}`;
+      else if (layer.id === 'goutlets') h = `<b>Outlet</b> (${STR.name}, 5 m network) · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
       else if (layer.id === 'outlets') h = `<b>Outlet</b> · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
-      else h = `<b>Reach ${object.id}</b> · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
+      else h = `<b>Reach ${object.id}</b>${layer.id.startsWith('gstreams') ? ` (${STR.name}, 5 m network)` : ''} · stream order ${object.o} · ${fmt(object.a, 1)} km² upstream`;
       tip.innerHTML = h;
       const r = dk.getCanvas().getBoundingClientRect();
       Object.assign(tip.style, {display: 'block', left: Math.min(x + r.left + 12, window.innerWidth - 260) + 'px', top: (y + 12) + 'px'});
@@ -1273,7 +1435,7 @@ function furniture() {
   $('sbar').style.width = Math.round(nice / mpp) + 'px';
   $('slab').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
   $('north').style.transform = `rotate(${-VS.bearing}deg)`;
-  lodSoon(); bldLodSoon();
+  lodSoon(); bldLodSoon(); chunkSoon();
 }
 
 // ---- analytics drawer -----------------------------------------------------------------------------------------------
@@ -1399,7 +1561,7 @@ $('ax').addEventListener('click', () => setAnalytics(false));
 $('ana').addEventListener('click', () => setAnalytics(!A.open));
 
 // ---- controls -------------------------------------------------------------------------------------------------------
-function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); writeHash(); }
+function refresh() { syncUI(); renderLegend(); renderAnalytics(); draw(); loopGate(); lodSoon(); chunkSoon(); writeHash(); }
 function syncUI() {
   document.body.classList.toggle('hexmode', state.mode === 'hex');
   $('indsec').style.opacity = state.mode === 'hex' ? 1 : 0.55;
@@ -1440,6 +1602,11 @@ $('inds').addEventListener('click', ev => {
   const b = ev.target.closest('.opt'); if (!b) return;
   setInd(b.dataset.k); state.mode = 'hex'; refresh(); if (state.trace) renderInspector();
 });
+$('ovl').addEventListener('click', ev => {         // to the part of the area that has the 5 m stream network
+  if (ev.target.id !== 'strgo') return;
+  const [w, s, e, n] = STR.bounds;
+  flyTo({longitude: (w + e) / 2, latitude: (s + n) / 2, zoom: 11.6, pitch: 45, bearing: 0}, 1600);
+});
 $('ovl').addEventListener('change', ev => {
   const t = ev.target;
   if (t.dataset.o) state.ovl[t.dataset.o] = t.checked;
@@ -1451,15 +1618,30 @@ $('hexop').addEventListener('input', () => {
   syncUI(); draw(); lodSoon();
 });
 $('dim').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) setDim(b.dataset.v); });
-$('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; draw(); });
-$('ex').addEventListener('change', placeBuildings);
+// Relief: the terrain rescales in the shader at once; buildings and waterways carry their height in their vertices, so they
+// are placed again while the slider moves (at most every 110 ms, and once more when it stops). Before, they were placed
+// only on release, and sank into the ground or hung above it during the drag.
+let placeT = 0, placeLast = 0;
+function placeSoon() {
+  const wait = Math.max(0, 110 - (performance.now() - placeLast));
+  clearTimeout(placeT);
+  placeT = setTimeout(() => { placeLast = performance.now(); placeBuildings(); }, wait);
+}
+$('ex').addEventListener('input', () => { state.ex = +$('ex').value; $('exv').textContent = '×' + $('ex').value; draw(); placeSoon(); });
+$('ex').addEventListener('change', () => { clearTimeout(placeT); placeLast = performance.now(); placeBuildings(); });
 $('ground').addEventListener('click', () => { state.ground = state.ground === 'photo' ? 'relief' : 'photo'; refresh(); });
 $('extrude').addEventListener('click', () => { state.extrude = state.extrude === 'value' ? 'terrain' : 'value'; refresh(); });
 $('follow').addEventListener('click', () => { FLY.on = !FLY.on; if (!FLY.on) stopFly(); syncUI(); });
 $('reset').addEventListener('click', resetView);
 $('ix').addEventListener('click', closeInspector);
 $('sheetbtn').addEventListener('click', () => document.body.classList.toggle('sheet'));
-// Keys: R reset, Space play/pause, 2 and 3 the view, Esc closes. Never while typing, never with Cmd/Ctrl/Alt (Cmd+R reloads).
+function setPanels(on) {                             // off: more map. The rail goes, the legend and the cell card shrink
+  document.body.classList.toggle('mapfirst', !on);
+  const b = $('panels'); b.textContent = `Panels: ${on ? 'on' : 'off'}`; b.setAttribute('aria-pressed', on);
+  layout();
+}
+$('panels').addEventListener('click', () => setPanels(document.body.classList.contains('mapfirst')));
+// Keys: R reset, H panels, 2 and 3 the view, Esc closes. Never while typing, never with Cmd/Ctrl/Alt (Cmd+R reloads).
 addEventListener('keydown', ev => {
   const t = ev.target, tag = t && t.tagName;
   if (ev.key === 'Escape') {
@@ -1472,6 +1654,7 @@ addEventListener('keydown', ev => {
   if ((t && t.isContentEditable) || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(t.type))) return;
   const k = ev.key.toLowerCase();
   if (k === 'r') resetView();
+  else if (k === 'h') setPanels(document.body.classList.contains('mapfirst'));
   else if (k === '2') setDim('2d');
   else if (k === '3') setDim('3d');
 });
@@ -1499,6 +1682,7 @@ addEventListener('hashchange', () => {             // a pasted or hand-edited li
 // ---- buildings status -----------------------------------------------------------------------------------------------
 function bldStatus(ok) {
   const em = $('bldst'), note = $('bldnote'); if (!em) return;
+  if (!D.bld) return chunkStatus();                 // a whole-area build: the buildings come in files
   const tot = NB_TOTAL == null ? '' : ` / ${fmt(NB_TOTAL)} total in master table`;
   if (ok && BLD) { em.textContent = fmt(BLD.n); note.textContent = `${fmt(BLD.n)} rendered (3D)${tot}`; return; }
   em.innerHTML = '<span class="bad">failed to load</span>';

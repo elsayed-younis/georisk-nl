@@ -107,6 +107,58 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
 
   The server binds to 127.0.0.1 only. Any browser works.
 
+## A whole study area (Randstad)
+
+The Golden Tile preview needs the 5 m DTM and a flow-path run. For the full Randstad neither is practical (the DTM is
+1.6 GB and `gold/hydro/*` does not exist there), so `aoi_run.py` makes the same inputs from two published gold tables:
+
+```bash
+python tools/preview/aoi_run.py --master master_table.parquet --cells h3_cells.parquet --out run_dir \
+    --master-run-id <run_id> --threshold-km2 0.4
+python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_dir --deck dist.min.js \
+    --out georisk_randstad.html --title "Randstad" --livability final_livability_table.parquet \
+    --livability-run-id <run_id> --master-table master_table.parquet --services services.parquet \
+    --outline randstad_land.parquet --dim-outside
+```
+
+- **Terrain:** a 150 m grid where each pixel takes the `dem_mean_m` of its res 9 cell. Good for the overview, not for
+  streets.
+- **Lines:** cell-to-cell drainage from `downstream_h3_id` (a cell drains to its lowest neighbour), drawn where at least
+  `--threshold-km2` drains through. They are short and end at local low points. They are **not** the 5 m stream
+  network, and the page says so in its footer, its legend and its overlay name.
+- **The 5 m network where it exists:** `--streams-dir <run_terrain_flow output> --streams-run-id <run_id>
+  --streams-outlets-run-id <run_id>` draws the stream network and outlets of a part of the area (the Golden Tile) on
+  top, in brighter blue, as two overlays of their own with a "Go to" link. `--streams-name` names that part.
+- **Not in it:** the raw rasters. The aerial photo comes with the served build below.
+
+### Buildings and waterways, loaded by view
+
+Millions of buildings do not fit in a page, so `aoi_chunks.py` cuts them into squares, one file per square, and the
+page loads the squares in view once the camera is close enough:
+
+```bash
+python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet
+python tools/preview/build_preview.py ... --chunks chunks/index.json --waterbodies waterbodies.parquet
+python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --open georisk_randstad.html
+```
+
+- **Buildings:** 4 km squares, drawn from zoom 12.6, at most 28 squares at a time, each with the size-ordered level of
+  detail of the Golden Tile build. Footprints under 30 m² or without a height are left out, as before.
+- **Waterways:** every TOP10NL line (ditches, canals, streams) in 8 km squares, drawn from zoom 11.2.
+- **Waterbodies** are painted into the ground texture.
+- **Real terrain and photo ground:** `aoi_run.py --dtm <silver/rasters/dtm>` also writes `dtm_real.tif`, the 5 m DTM
+  averaged to 25 m (gaps inside the land take the cell mean). `fetch_luchtfoto.py --land <polygons> --workers 4`
+  fetches the PDOK photo for the land only, and continues a stopped run. With `--aerial ... --tiles-out ...
+  --tile-chunks 16` the ground is the photo in 16 x 16 chunks, about 2.3 m per pixel at the finest size for the
+  Randstad at 2 m; `--skip-tiles` keeps chunks already written. `aoi_chunks.py --aerial` gives every building part
+  its roof colour from the photo.
+- **Limits:** the terrain mesh of one page is at most 2048 cells across, about 85 m for the Randstad (12 m for the
+  Golden Tile), so relief is smooth close up. The photo is 2 m, against 0.75 m for the Golden Tile.
+- The same page works both ways. Opened as a file it shows the cells and says that buildings and waterways need the
+  local server; served, it loads them. Nothing leaves the machine: the server binds to 127.0.0.1.
+- All 103,065 cells with every M4 indicator are in one file of about 79 MB. In headless Chrome it loads in under 2 s
+  and draws at the 60 fps cap. The opening view scales with the size of the area.
+
 ## Performance
 
 - **Terrain mesh:** adaptive (RTIN) on a 12 m grid of the 5 m DTM: triangles are split only where the surface is more
@@ -138,7 +190,9 @@ python tools/preview/serve.py data/m3/preview --open m3_flow_served.html
   with `Height: value`, they are the plain columns on the dark backdrop.
 - **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a
   grey ramp get a ramp of their domain instead, with a note in the legend; the embedded data is not changed.
-- **Keys:** `R` reset the camera, `2` / `3` the view, `Esc` close the inspector and stop a flight.
+- **Keys:** `R` reset the camera, `2` / `3` the view, `Esc` close the inspector and stop a flight, `H` panels on / off.
+- **Panels:** on a desktop the `Panels` button (or `H`) hides the side panel and shortens the legend and the cell card
+  to their first lines, so the map takes the whole window. The same button brings them back.
 - **Link:** the view, indicator, 2D/3D and selected cell are kept in the URL hash
   (`#view=hex&ind=flood_domain_score&dim=2d&cell=<h3_id>`). Dev switches stay bare words in front: `#fps`, `#pdb`,
   `#failbld` (forces the buildings decode to fail).
