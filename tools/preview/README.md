@@ -129,6 +129,8 @@ python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_
 - **The 5 m network where it exists:** `--streams-dir <run_terrain_flow output> --streams-run-id <run_id>
   --streams-outlets-run-id <run_id>` draws the stream network and outlets of a part of the area (the Golden Tile) on
   top, in brighter blue, as two overlays of their own with a "Go to" link. `--streams-name` names that part.
+  Its outlets lie on the edge of that part, in the middle of the page, so they are shown as open rings named
+  "Tile edge": the water goes on, the network is not computed beyond it.
 - **Not in it:** the raw rasters. The aerial photo comes with the served build below.
 
 ### Buildings and waterways, loaded by view
