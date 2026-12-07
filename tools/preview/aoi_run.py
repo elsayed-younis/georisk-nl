@@ -58,16 +58,17 @@ def coarse_dtm(cells: gpd.GeoDataFrame, z: dict, pixel_m: float, path: Path) -> 
     print(f"dtm_cells.tif: {w} x {h} px at {pixel_m:g} m, {100 * float((out != NODATA).mean()):.1f} % inside the cells")
 
 
-def real_dtm(dtm_path: str, cells_tif: Path, pixel_m: float, path: Path) -> None:
+def real_dtm(dtm_path: str, cells_tif: Path, cells: gpd.GeoDataFrame, z: dict, pixel_m: float, path: Path) -> None:
     """The published 5 m DTM averaged to `pixel_m` over the same extent as the cell grid.
 
     Where the DTM has no data inside the cells (open water, a few gaps) the cell's dem_mean_m is used, so the surface
-    has no holes there. Outside the cells it stays NoData (sea, outside the study area)."""
+    has no holes there. Outside the cells it stays NoData (sea, outside the study area). The cells are drawn from
+    their polygons at `pixel_m`, so the edge of the study area follows the hexagons and not the coarse cell grid."""
+    from rasterio.features import rasterize
     from rasterio.warp import Resampling, reproject
 
     with rasterio.open(cells_tif) as c:
         left, bottom, right, top = c.bounds
-        cz = c.read(1)
     w, h = int(round((right - left) / pixel_m)), int(round((top - bottom) / pixel_m))
     tr = from_origin(left, top, pixel_m, pixel_m)
     out = np.full((h, w), NODATA, dtype="float32")
@@ -75,10 +76,8 @@ def real_dtm(dtm_path: str, cells_tif: Path, pixel_m: float, path: Path) -> None
         assert src.crs.to_epsg() == 28992
         reproject(rasterio.band(src, 1), out, dst_transform=tr, dst_crs="EPSG:28992", dst_nodata=NODATA,
                   resampling=Resampling.average)
-    k = cz.shape[0] / h                                    # the cell grid is coarser: nearest cell pixel per DTM pixel
-    rows = np.minimum((np.arange(h) * k).astype(int), cz.shape[0] - 1)
-    cols = np.minimum((np.arange(w) * cz.shape[1] / w).astype(int), cz.shape[1] - 1)
-    cell = cz[rows][:, cols]
+    cell = rasterize(((g, z[c]) for c, g in zip(cells.h3_id, cells.geometry) if c in z), out_shape=(h, w),
+                     transform=tr, fill=NODATA, dtype="float32")
     gap = (out == NODATA) | ~np.isfinite(out)
     out = np.where(cell == NODATA, NODATA, np.where(gap, cell, out)).astype("float32")
     with rasterio.open(path, "w", driver="GTiff", width=w, height=h, count=1, dtype="float32", crs="EPSG:28992",
@@ -182,10 +181,10 @@ def main():
     area = dict(zip(cells.h3_id, cells.area_m2.astype("float64")))
 
     m.to_parquet(out / "terrain_columns.parquet", index=False)
-    coarse_dtm(cells, {h: float(v) for h, v in zip(m.h3_id, m.dem_mean_m) if pd.notna(v)}, a.pixel_m,
-               out / "dtm_cells.tif")
+    z = {h: float(v) for h, v in zip(m.h3_id, m.dem_mean_m) if pd.notna(v)}
+    coarse_dtm(cells, z, a.pixel_m, out / "dtm_cells.tif")
     if a.dtm:
-        real_dtm(a.dtm, out / "dtm_cells.tif", a.dtm_pixel_m, out / "dtm_real.tif")
+        real_dtm(a.dtm, out / "dtm_cells.tif", cells, z, a.dtm_pixel_m, out / "dtm_real.tif")
     fp, outlets, n_stream = cell_network(m, xy, area, a.threshold_km2)
     fp.to_parquet(out / "flow_paths.parquet", index=False)
     outlets.to_parquet(out / "outlets.parquet", index=False)

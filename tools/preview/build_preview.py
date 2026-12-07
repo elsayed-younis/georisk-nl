@@ -136,11 +136,13 @@ def despike(z, px_m, length_m=150.0, min_drop_m=3.0):
 
 
 def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr, CHUNKS: int = CHUNKS,
-                         outside: np.ndarray | None = None) -> dict:
+                         outside: np.ndarray | None = None, cells: list | None = None) -> dict:
     """Aerial photo as CHUNKS x CHUNKS textures over the mesh extent, each at every size in CHUNK_LODS.
 
     The page draws the terrain as the same chunks and loads, per chunk, the size its place on screen needs. The
     photo is lit by the relief shading (lit), like the embedded texture. Files: <out>/<size>/<col>_<row>.jpg.
+    With `cells` (the study area's cell polygons, lon/lat) the dark outside is drawn from them at the chunk's own
+    pixel, so its edge is the hexagons; without them it is `outside`, which is only as fine as the embedded texture.
     """
     west, south, east, north = bounds
     full = CHUNK_LODS[-1]
@@ -148,13 +150,25 @@ def write_chunk_textures(aerial: str, out: Path, bounds, lit: np.ndarray, lit_tr
     for size in CHUNK_LODS:
         (out / str(size)).mkdir(parents=True, exist_ok=True)
     total = 0
+    tree = None
+    if outside is not None and cells:
+        import shapely
+        tree = shapely.STRtree(cells)
     with rasterio.open(aerial) as s:
         for cy, cx in itertools.product(range(CHUNKS), repeat=2):
             tr = rasterio.transform.from_origin(west + cx * cw, north - cy * ch, cw / full, ch / full)
             px = np.zeros((3, full, full), "uint8")
             reproject(rasterio.band(s, [1, 2, 3]), px, dst_transform=tr, dst_crs="EPSG:4326",
                       resampling=Resampling.bilinear)
-            if outside is not None:                             # outside the study area: dark, like the elevation ground
+            if tree is not None:                                # outside the cells: dark, like the elevation ground
+                x0, y1 = west + cx * cw, north - cy * ch
+                hit = tree.query(shapely.box(x0, y1 - ch, x0 + cw, y1))
+                om = np.ones((full, full), "uint8")
+                if len(hit):
+                    om = features.rasterize(((cells[i], 0) for i in hit), out_shape=(full, full), transform=tr,
+                                            fill=1, dtype="uint8")
+                px[:, om == 1] = 0
+            elif outside is not None:                           # the same from the texture grid, when there are no cells
                 of = np.zeros((full, full), "float32")          # (the service returns white tiles off the coast)
                 reproject(outside.astype("float32"), of, src_transform=lit_tr, src_crs="EPSG:4326", dst_transform=tr,
                           dst_crs="EPSG:4326", resampling=Resampling.nearest)
@@ -398,8 +412,14 @@ def main():
         if a.skip_tiles and done.exists():
             tiles = {"k": a.tile_chunks, "lods": list(CHUNK_LODS), "bounds": [west, g_s, g_e, north]}
         else:
+            cell_polys = None
+            if a.dim_outside:                                   # the cells that have a height: what the DTM mask keeps
+                from shapely.geometry import Polygon
+                ct = pd.read_parquet(run / "terrain_columns.parquet", columns=["h3_id", "dem_mean_m"])
+                cell_polys = [Polygon([(lng, lat) for lat, lng in h3.cell_to_boundary(c)])
+                              for c in ct.h3_id[ct.dem_mean_m.notna()]]
             tiles = write_chunk_textures(a.aerial, Path(a.tiles_out), (west, g_s, g_e, north), 0.72 + 0.46 * hs, dst_tr,
-                                         a.tile_chunks, out4 if a.dim_outside else None)
+                                         a.tile_chunks, out4 if a.dim_outside else None, cell_polys)
         tiles["dir"] = Path(a.tiles_out).resolve().relative_to(Path(a.out).resolve().parent).as_posix()
 
     def z_mesh(lon, lat):
@@ -558,6 +578,9 @@ def main():
     if a.services:
         sv = gpd.read_parquet(a.services).to_crs(4326)
         sv = sv.cx[west:east, south:north]
+        if a.dim_outside:                                       # a whole study area: its box holds places outside it
+            ids = set(tc.h3_id)
+            sv = sv[[g is not None and h3.latlng_to_cell(g.y, g.x, 9) in ids for g in sv.geometry]]
         services = [[round(g.x, 6), round(g.y, 6), t, None if pd.isna(n) else str(n)]
                     for g, t, n in zip(sv.geometry, sv.service_type, sv["name"]) if g is not None]
     bld = encode_buildings(a.buildings, a.min_building_m2, (west, south, east, north), a.aerial) if a.buildings else None
