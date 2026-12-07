@@ -63,6 +63,11 @@ def args():
                                                               "(same DTM, photo and --tile-chunks as when they were written)")
     ap.add_argument("--tile-chunks", type=int, default=CHUNKS, help="--tiles-out: chunks per side (a larger area needs more)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
+    ap.add_argument("--streams-dir", help="output folder of run_terrain_flow for a part of the area (flow_paths.parquet, "
+                    "outlets.parquet): its 5 m stream network and outlets are drawn on top, as their own overlay")
+    ap.add_argument("--streams-run-id", default="", help="run_id of gold/hydro/flow_paths behind --streams-dir")
+    ap.add_argument("--streams-outlets-run-id", default="", help="run_id of gold/hydro/outlets behind --streams-dir")
+    ap.add_argument("--streams-name", default="Golden Tile", help="what that part of the area is called in the page")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
@@ -432,39 +437,45 @@ def main():
                 + (grid[r0 + 1, c0] * (1 - u) + grid[r0 + 1, c0 + 1] * u) * v)
 
     # ---- flow paths: drop time = distance still to go to the outlet -----------------------------------------------
-    fp = gpd.read_parquet(run / "flow_paths.parquet")
-    down = dict(zip(fp.segment_id, fp.downstream_segment_id))
-    length = dict(zip(fp.segment_id, fp.length_m))
-    below: dict = {}
-
-    def dist_below(s):
-        if s not in below:
-            d = down[s]
-            below[s] = 0.0 if pd.isna(d) else length[int(d)] + dist_below(int(d))
-        return below[s]
-
     to4326 = pyproj.Transformer.from_crs(28992, 4326, always_xy=True)
-    paths, dmax = [], 0.0
-    for row in fp.itertuples():
-        # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a vertex
-        # every <= 40 m so the line follows the relief
-        # D8 lines step pixel by pixel: drop the stairs first (~one 5 m pixel diagonal), then round the corners
-        coarse = np.asarray(row.geometry.simplify(7.5).coords)
-        smooth = LineString(chaikin(coarse, rounds=3)).simplify(0.5)
-        xy = np.asarray(smooth.segmentize(40.0).coords)
-        along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
-        to_out = (along[-1] - along) + dist_below(row.segment_id)
-        dmax = max(dmax, float(to_out[0]))
-        lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
-        paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
-                      "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
-                      "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id),
-                      "ds": -1 if pd.isna(row.downstream_segment_id) else int(row.downstream_segment_id),
-                      "len": round(float(row.length_m), 1), "z0": round(float(row.z_start_m), 2),
-                      "z1": round(float(row.z_end_m), 2)})
-    for p in paths:
-        p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
-    paths.sort(key=lambda p: p["o"])                            # trunks drawn last, on top
+
+    def encode_paths(fp):
+        """Reaches for the page: smoothed line with the mesh height, and per vertex the time a drop passes it."""
+        down = dict(zip(fp.segment_id, fp.downstream_segment_id))
+        length = dict(zip(fp.segment_id, fp.length_m))
+        below: dict = {}
+
+        def dist_below(s):
+            if s not in below:
+                d = down[s]
+                below[s] = 0.0 if pd.isna(d) else length[int(d)] + dist_below(int(d))
+            return below[s]
+
+        paths, dmax = [], 0.0
+        for row in fp.itertuples():
+            # display only: round off the D8 staircase (Chaikin, end points kept so reaches still join), then a
+            # vertex every <= 40 m so the line follows the relief
+            # D8 lines step pixel by pixel: drop the stairs first (~one 5 m pixel diagonal), then round the corners
+            coarse = np.asarray(row.geometry.simplify(7.5).coords)
+            smooth = LineString(chaikin(coarse, rounds=3)).simplify(0.5)
+            xy = np.asarray(smooth.segmentize(40.0).coords)
+            along = np.r_[0, np.cumsum(np.hypot(*np.diff(xy, axis=0).T))]
+            to_out = (along[-1] - along) + dist_below(row.segment_id)
+            dmax = max(dmax, float(to_out[0]))
+            lon, lat = to4326.transform(xy[:, 0], xy[:, 1])
+            paths.append({"p": np.round(np.c_[lon, lat, z_mesh(lon, lat)], 6).tolist(),
+                          "d": np.round(to_out, 1).tolist(), "o": int(row.strahler_order),
+                          "a": round(row.flow_acc_m2 / 1e6, 2), "id": int(row.segment_id),
+                          "ds": -1 if pd.isna(row.downstream_segment_id) else int(row.downstream_segment_id),
+                          "len": round(float(row.length_m), 1), "z0": round(float(row.z_start_m), 2),
+                          "z1": round(float(row.z_end_m), 2)})
+        for p in paths:
+            p["t"] = [round(dmax - d, 1) for d in p.pop("d")]
+        paths.sort(key=lambda p: p["o"])                        # trunks drawn last, on top
+        return paths, dmax
+
+    fp = gpd.read_parquet(run / "flow_paths.parquet")
+    paths, dmax = encode_paths(fp)
 
     # ---- H3 hexes ----------------------------------------------------------------------------------------------------
     tc = pd.read_parquet(run / "terrain_columns.parquet")
@@ -590,6 +601,20 @@ def main():
         og = gpd.read_parquet(op).to_crs(4326)
         outlets = [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
                     "a": round(float(fa) / 1e6, 2)} for g, o, fa in zip(og.geometry, og.strahler_order, og.flow_acc_m2)]
+    streams = None
+    if a.streams_dir:                                           # the 5 m network of a part of the area, on top
+        sd = Path(a.streams_dir)
+        sfp = gpd.read_parquet(sd / "flow_paths.parquet")
+        assert sfp.crs.to_epsg() == 28992
+        sp, sdmax = encode_paths(sfp)
+        sog = gpd.read_parquet(sd / "outlets.parquet").to_crs(4326)
+        b = sfp.to_crs(4326).total_bounds
+        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "run": a.streams_run_id or "local run, not published",
+                   "outletsRun": a.streams_outlets_run_id or None, "km": round(float(sfp.length_m.sum()) / 1000),
+                   "bounds": [round(float(v), 5) for v in b],
+                   "outlets": [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
+                                "a": round(float(fa) / 1e6, 2)}
+                               for g, o, fa in zip(sog.geometry, sog.strahler_order, sog.flow_acc_m2)]}
     flow_src = json.loads((run / "product_flow_paths.json").read_text()).get("source_id") or {}
     sources = {"flow_paths": a.flow_run_id or "local run, not published", "dtm": flow_src.get("dtm") or "AHN DTM 5 m",
                "waterways": flow_src.get("waterways"), "waterbodies": flow_src.get("waterbodies"),
@@ -620,7 +645,7 @@ def main():
         "bld": bld, "ztop": ztop, "chunks": chunks,
         # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
         "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note", "terrain_note")},
-        "ind": ind, "services": services, "outlets": outlets, "sources": sources,
+        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],
