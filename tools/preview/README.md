@@ -129,6 +129,11 @@ python tools/preview/build_preview.py --dtm run_dir/dtm_cells.tif --run-dir run_
 - **The 5 m network where it exists:** `--streams-dir <run_terrain_flow output> --streams-run-id <run_id>
   --streams-outlets-run-id <run_id>` draws the stream network and outlets of a part of the area (the Golden Tile) on
   top, in brighter blue, as two overlays of their own with a "Go to" link. `--streams-name` names that part.
+  Its outlets lie on the edge of that part, in the middle of the page, so they are shown as open rings named
+  "Tile edge": the water goes on, the network is not computed beyond it.
+  With `--streams-whole` the folder holds a network for the whole area (`src/m3_fusion/run_flow_tiled.py`, routed in
+  windows and joined): the page then calls its ends "Network ends" (sea, large water or the edge of the study area)
+  and drops the "Go to" button.
 - **Not in it:** the raw rasters. The aerial photo comes with the served build below.
 
 ### Buildings and waterways, loaded by view
@@ -137,7 +142,8 @@ Millions of buildings do not fit in a page, so `aoi_chunks.py` cuts them into sq
 page loads the squares in view once the camera is close enough:
 
 ```bash
-python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet
+python tools/preview/aoi_chunks.py --out chunks --buildings buildings.parquet --waterways waterways.parquet \
+    --clip-run-dir run_dir      # waterways cut to the cells, buildings outside them left out
 python tools/preview/build_preview.py ... --chunks chunks/index.json --waterbodies waterbodies.parquet
 python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --open georisk_randstad.html
 ```
@@ -186,6 +192,7 @@ python tools/preview/serve.py <folder with the html and chunks/> --port 8766 --o
   range for the active indicator (for the risk class: the livability score behind it), the top 10 cells worst first
   (ties: residents, then h3_id, with a tie note), a search by h3_id prefix, and a CSV export of the passing cells.
   A missing value is never 0: a range leaves such cells out and the CSV keeps the field empty.
+  `build_preview.py --no-analytics` builds a page without the drawer and its button; the legend filter stays.
 - **H3 opacity (Overlays):** below 100 % the cells are a film over the ground photo and the buildings. At 100 %, or
   with `Height: value`, they are the plain columns on the dark backdrop.
 - **Colours:** "no value" and the unknown class use one neutral grey (`#3a3f46`). Indicators whose M4 rule asks for a

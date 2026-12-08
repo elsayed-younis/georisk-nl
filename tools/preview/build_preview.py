@@ -63,11 +63,15 @@ def args():
                                                               "(same DTM, photo and --tile-chunks as when they were written)")
     ap.add_argument("--tile-chunks", type=int, default=CHUNKS, help="--tiles-out: chunks per side (a larger area needs more)")
     ap.add_argument("--flow-run-id", default="", help="run_id of gold/hydro/flow_paths when --run-dir is a published run")
+    ap.add_argument("--no-analytics", action="store_true", help="leave the Analytics drawer (filters, top cells, CSV "
+                    "export) out of the page")
     ap.add_argument("--streams-dir", help="output folder of run_terrain_flow for a part of the area (flow_paths.parquet, "
                     "outlets.parquet): its 5 m stream network and outlets are drawn on top, as their own overlay")
     ap.add_argument("--streams-run-id", default="", help="run_id of gold/hydro/flow_paths behind --streams-dir")
     ap.add_argument("--streams-outlets-run-id", default="", help="run_id of gold/hydro/outlets behind --streams-dir")
     ap.add_argument("--streams-name", default="Golden Tile", help="what that part of the area is called in the page")
+    ap.add_argument("--streams-whole", action="store_true", help="--streams-dir covers the whole area (run_flow_tiled), "
+                    "not a part of it: the page then words its ends as network ends, not as a tile edge")
     ap.add_argument("--livability", help="M4 final_livability_table.parquet (product.json next to it): risk colours")
     ap.add_argument("--livability-run-id", default="", help="run_id of that table, shown in the panel")
     ap.add_argument("--master-table", help="gold master_table.parquet the M4 run used: missing_reason_* per cell")
@@ -621,7 +625,7 @@ def main():
             q["h"] = scells.get(q["id"], [])
         sog = gpd.read_parquet(sd / "outlets.parquet").to_crs(4326)
         b = sfp.to_crs(4326).total_bounds
-        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "run": a.streams_run_id or "local run, not published",
+        streams = {"paths": sp, "dmax": sdmax, "name": a.streams_name, "whole": a.streams_whole, "run": a.streams_run_id or "local run, not published",
                    "outletsRun": a.streams_outlets_run_id or None, "km": round(float(sfp.length_m.sum()) / 1000),
                    "bounds": [round(float(v), 5) for v in b],
                    "outlets": [{"p": [round(g.x, 6), round(g.y, 6), float(z_mesh(g.x, g.y))], "o": int(o),
@@ -657,7 +661,7 @@ def main():
         "bld": bld, "ztop": ztop, "chunks": chunks,
         # what the lines are: the 5 m stream network (default), or cell-to-cell drainage built by aoi_run.py
         "flow": {k: json.loads((run / "product_flow_paths.json").read_text()).get(k) for k in ("flow_kind", "flow_note", "terrain_note")},
-        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams,
+        "ind": ind, "services": services, "outlets": outlets, "sources": sources, "streams": streams, "noAnalytics": a.no_analytics,
         "m4domains": None if m4 is None else m4["domains"],
         "qa": {"cells": tq["rows"], "area_km2": round(sum(h3.cell_area(x["id"], "km^2") for x in hexes), 1), "segments": fq["segments"], "outlets": fq["outlets"],
                "km": fq["total_length_km"], "thr": fq["params"]["threshold_km2"],
