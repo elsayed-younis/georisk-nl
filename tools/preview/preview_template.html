@@ -663,13 +663,80 @@ class DropsLayer extends TripsLayer {
 }
 DropsLayer.layerName = 'DropsLayer';
 DropsLayer.defaultProps = {period: 1000};
+// A large line network is the heaviest thing on screen: every vertex is drawn three times a frame (halo, line, drops).
+// Nothing is dropped, it is only drawn smarter. The lines are sorted into a grid of squares and only the squares in
+// view are drawn. Zoomed out, where one pixel is tens of metres, vertices closer to the line than half a pixel are
+// left out (Douglas-Peucker on the line as stored, heights and drop times kept for the vertices that stay).
+const LINE_GRID = 14, LINE_LODS = [{z: 12.5, tol: 0}, {z: 10.5, tol: 8}, {z: -1, tol: 40, whole: true}];
+function thin(q, tol) {
+  const p = q.p, n = p.length;
+  if (n < 3) return q;
+  const keepv = new Uint8Array(n), st = [0, n - 1];
+  keepv[0] = keepv[n - 1] = 1;
+  while (st.length) {
+    const b = st.pop(), a = st.pop();
+    if (b - a < 2) continue;
+    const ax = p[a][0] * MX, ay = p[a][1] * MY, dx = p[b][0] * MX - ax, dy = p[b][1] * MY - ay, len = Math.hypot(dx, dy) || 1;
+    let worst = -1, wi = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((p[i][0] * MX - ax) * dy - (p[i][1] * MY - ay) * dx) / len;
+      if (d > worst) { worst = d; wi = i; }
+    }
+    if (worst > tol) { keepv[wi] = 1; st.push(a, wi, wi, b); }
+  }
+  const pp = [], tt = [];
+  for (let i = 0; i < n; i++) if (keepv[i]) { pp.push(p[i]); if (q.t) tt.push(q.t[i]); }
+  return {...q, p: pp, t: q.t ? tt : q.t};
+}
+const LINESETS = new Map();
+function lineSet(data) {
+  let S = LINESETS.get(data);
+  if (S) return S;
+  let w = Infinity, s_ = Infinity, e = -Infinity, n = -Infinity;
+  const box = data.map(q => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const v of q.p) { if (v[0] < a) a = v[0]; if (v[0] > c) c = v[0]; if (v[1] < b) b = v[1]; if (v[1] > d) d = v[1]; }
+    if (a < w) w = a; if (b < s_) s_ = b; if (c > e) e = c; if (d > n) n = d; return [a, b, c, d]; });
+  const verts = data.reduce((a, q) => a + q.p.length, 0);
+  // a small network is one square: nothing to gain from cutting it up
+  const K = verts < 60000 ? 1 : LINE_GRID, cells = new Map();
+  data.forEach((q, i) => {
+    const bx = box[i], cx = Math.min(K - 1, ((((bx[0] + bx[2]) / 2 - w) / (e - w || 1)) * K) | 0), cy = Math.min(K - 1, ((((bx[1] + bx[3]) / 2 - s_) / (n - s_ || 1)) * K) | 0);
+    let c = cells.get(cx + K * cy);
+    if (!c) cells.set(cx + K * cy, c = {key: cx + '_' + cy, items: [], box: [Infinity, Infinity, -Infinity, -Infinity], lod: []});
+    c.items.push(q);
+    if (bx[0] < c.box[0]) c.box[0] = bx[0]; if (bx[1] < c.box[1]) c.box[1] = bx[1]; if (bx[2] > c.box[2]) c.box[2] = bx[2]; if (bx[3] > c.box[3]) c.box[3] = bx[3];
+  });
+  LINESETS.set(data, S = {cells: [...cells.values()], whole: {key: 'all', items: data, box: [w, s_, e, n], lod: []}, one: K === 1});
+  return S;
+}
+// the squares to draw now, each as {key, data}: [] when none is in view
+function lineParts(data) {
+  const S = lineSet(data);
+  if (S.one) return [{key: 'all', data}];
+  const li = LINE_LODS.findIndex(l => VS.zoom >= l.z), lod = LINE_LODS[li];
+  const at = c => c.lod[li] || (c.lod[li] = lod.tol ? c.items.map(q => thin(q, lod.tol)) : c.items);
+  if (lod.whole) return [{key: 'all@' + li, data: at(S.whole)}];
+  const cv = dk && dk.getCanvas(); if (!cv || !cv.clientWidth) return [{key: 'all@' + (LINE_LODS.length - 1), data: (S.whole.lod[LINE_LODS.length - 1] || (S.whole.lod[LINE_LODS.length - 1] = S.whole.items.map(q => thin(q, LINE_LODS[LINE_LODS.length - 1].tol))))}];
+  const [w, s_, e, n] = new WebMercatorViewport({...VS, width: cv.clientWidth, height: cv.clientHeight}).getBounds();
+  const mx = (e - w) * 0.08, my = (n - s_) * 0.08;
+  return S.cells.filter(c => c.box[2] >= w - mx && c.box[0] <= e + mx && c.box[3] >= s_ - my && c.box[1] <= n + my).map(c => ({key: c.key + '@' + li, data: at(c)}));
+}
+window.__lines = () => [...LINESETS.values()].map(S => ({squares: S.cells.length, one: S.one}));
 function waterLayers(id, data, getPath, timeScale, hmax, film, own) {
+  if (id === 'streams' || id === 'gstreams') {      // the two networks of the terrain view: by square and by zoom
+    const L = [];
+    for (const part of lineParts(data)) L.push(...waterLayersOf(`${id}-${part.key}`, part.data, getPath, timeScale, hmax, film, own, true));
+    return L;
+  }
+  return waterLayersOf(id, data, getPath, timeScale, hmax, film, own, false);
+}
+function waterLayersOf(id, data, getPath, timeScale, hmax, film, own, pick) {
   const e = ex(), L = [], ut = {getPath: [e, state.dim, state.extrude, state.ind, !!film]};
   const ADD = film ? ADD_TOP : ADD_Z;
   L.push(keep(id + '-halo', ut, () => new PathLayer({id: id + '-halo', data, getPath, getColor: own ? own.halo : [120, 185, 225, 26], getWidth: d => width(d.o) * 2.6 + 1.5,
     widthUnits: 'pixels', capRounded: true, jointRounded: true, parameters: ADD, updateTriggers: ut})));
   L.push(keep(id + '-core', ut, () => new PathLayer({id: id + '-core', data, getPath, getColor: own ? own.core : [178, 218, 240, 175], getWidth: d => width(d.o),
-    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: id === 'streams' || id === 'gstreams',
+    widthUnits: 'pixels', widthMinPixels: 0.8, capRounded: true, jointRounded: true, pickable: pick,
     parameters: ADD, updateTriggers: ut})));
   const span = own ? own.dmax : timeScale === 1 ? D.dmax : hmax, gap = own ? Math.max(2200, own.dmax / 7) : timeScale === 1 ? GAP : Math.max(3, hmax / 8);
   const n = Math.ceil(span / gap) + 1, now = state.t * (timeScale === 1 ? 1 : 1 / 260);
@@ -1010,6 +1077,8 @@ async function loadLOD(c, l) {
 }
 window.__lod = () => TCH && TL.lods.map((s, i) => TCH.filter(c => c.lod === i).length);
 let lodT = 0;                                      // the photo sizes follow the camera, a little after it moves
+let drawT = 0;
+function drawSoon() { if (!RAF && !drawT) drawT = setTimeout(() => { drawT = 0; draw(); }, 120); }   // loop asleep: the view moved, the line squares in view changed
 function lodSoon() { if (TL && !lodT) lodT = setTimeout(() => { lodT = 0; updateLOD(); }, 180); }
 
 // ---- drop water + inspect --------------------------------------------------------------------------------------------
@@ -1402,8 +1471,9 @@ try {
       const pk = dk.pickObject({x: info.x, y: info.y, radius: 2, unproject3D: true});   // only clicks on the tile itself
       if (!pk || !pk.coordinate) return;
       // a click on (or a few pixels from) a water line follows that line, whichever network is nearer otherwise
-      const ln = state.mode === 'terrain' && dk.pickObject({x: info.x, y: info.y, radius: 8, layerIds: ['gstreams-core', 'streams-core']});
-      inspect(pk.coordinate[0], pk.coordinate[1], ln ? {net: ln.layer.id === 'gstreams-core' && NET_STR ? 'str' : 'own'} : {});
+      const lines = dk.props.layers.filter(l => l && /^g?streams-.*-core$/.test(l.id)).map(l => l.id);
+      const ln = state.mode === 'terrain' && lines.length && dk.pickObject({x: info.x, y: info.y, radius: 8, layerIds: lines});
+      inspect(pk.coordinate[0], pk.coordinate[1], ln ? {net: ln.layer.id.startsWith('gstreams') && NET_STR ? 'str' : 'own'} : {});
     },
     onHover: ({object, layer, x, y, index}) => {
       if (!object || !layer || layer.id.startsWith('terrain') || layer.id === 'buildings') { tip.style.display = 'none'; return; }
@@ -1446,7 +1516,7 @@ function furniture() {
   $('sbar').style.width = Math.round(nice / mpp) + 'px';
   $('slab').textContent = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`;
   $('north').style.transform = `rotate(${-VS.bearing}deg)`;
-  lodSoon(); bldLodSoon(); chunkSoon();
+  lodSoon(); bldLodSoon(); chunkSoon(); drawSoon();
 }
 
 // ---- analytics drawer -----------------------------------------------------------------------------------------------
